@@ -17,7 +17,7 @@ writer goes through, fed by the secret values themselves, plus tests that plant 
 
 ```mermaid
 flowchart TD
-    A[STEP: collect env values whose names look like KEY, TOKEN, SECRET, PASSWORD plus explicit values] --> B{DECISION: any secrets and any text?}
+    A[STEP: collect env values whose names contain KEY, TOKEN, SECRET, PASSWORD, PASSWD, CREDENTIAL or SESSION, plus explicit values] --> B{DECISION: any secrets and any text?}
     B -->|no| R1[RETURN: text unchanged]
     B -->|yes| C[LOOP: replace each secret, longest first, with ***]
     C --> R2[RETURN: masked text]

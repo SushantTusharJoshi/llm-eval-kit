@@ -13,8 +13,8 @@ Status on `main`, with evidence:
 
 | What | Status | Evidence |
 |---|---|---|
-| Unit tests, lint, action smoke test (mock) | Pass | [CI run 46031868449](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46031868449), [ci.yml](.github/workflows/ci.yml) |
-| Groq live smoke test (real API call, token counts, cost) | Pass | [Live run 46037535775](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46037535775), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
+| Unit tests, lint, action smoke test (mock) | Pass | [CI run 46215858748](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46215858748), [ci.yml](.github/workflows/ci.yml) |
+| Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 46215858735](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46215858735), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
 | Bedrock Converse provider | Unverified: stub-tested only; the AWS account cannot call Bedrock yet | [tests/test_providers.py](tests/test_providers.py) |
 | Bedrock Guardrails suite | Unverified: stub-tested only, same reason | [tests/test_agreement_guardrails.py](tests/test_agreement_guardrails.py), [guardrails.yml](.github/workflows/guardrails.yml) |
 | LLM judge agreement with people | Measured: 90% agreement, Cohen's kappa 0.79 on 20 hand-labelled cases (Groq judge, run 46142276883) | [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv), [agreement.yml](.github/workflows/agreement.yml) |
@@ -49,7 +49,7 @@ flowchart TB
 
     mock["Mock, offline echo<br/>providers/mock.py MockProvider"]
     oai["Groq and OpenAI-compatible, httpx<br/>providers/openai_compat.py"]
-    retry["Timeout and capped exponential backoff<br/>reliability.py call_with_retries()"]
+    retry["Timeout, capped exponential backoff, Retry-After up to 60 s<br/>reliability.py call_with_retries()"]
     bedrock["Bedrock Converse, boto3<br/>providers/bedrock.py"]
     caller --> mock
     caller --> oai --> retry
@@ -85,7 +85,7 @@ flowchart TB
     direction TB
     action["Composite action: setup-python, optional OIDC role,<br/>pip install the kit, run the CLI<br/>action.yml"]
     ciyml["ci.yml, push to main and pull requests<br/>test: ruff + pytest with coverage on Python 3.10, 3.11, 3.12<br/>action-smoke: runs action.yml from the checkout, mock provider,<br/>examples/regression_suite.yaml + baseline"]
-    live["live.yml, push to main and manual only<br/>groq: pytest -m live -k groq with secrets.GROQ_API_KEY<br/>bedrock: only if vars.AWS_ROLE_ARN is set, OIDC role"]
+    live["live.yml, push to main, nightly 06:30 UTC and manual<br/>groq: pytest -m live -k groq plus the drift suite, secrets.GROQ_API_KEY<br/>bedrock: only if vars.AWS_ROLE_ARN is set, OIDC role<br/>drift-report: opens or comments on one drift issue"]
     grd["guardrails.yml, nightly and manual<br/>only if vars.AWS_ROLE_ARN and vars.BEDROCK_GUARDRAIL_ID are set<br/>examples/guardrail_suite.yaml"]
     ciyml --> action
   end
@@ -141,9 +141,12 @@ unverified: its request and response handling is tested against stubs only, and 
 because the AWS account cannot call Bedrock yet. Check the exact Bedrock model ID for your account in the console; the
 kit does not assert that any ID is available to you.
 
-Provider calls have a timeout (`--timeout`, default 60 s) and bounded retries with capped exponential backoff for
-429, 408, 409, 500, 502, 503, 504, timeouts and network errors (`--retries`, default 2;
-[reliability.py](src/llm_eval_kit/reliability.py)). Bedrock uses botocore's `standard` retry mode.
+Provider calls have a timeout (`--timeout`, default 60 s) and bounded retries with capped exponential backoff
+(0.5 s doubling, capped at 8 s) for 429, 408, 409, 500, 502, 503, 504, timeouts and network errors (`--retries`,
+default 4 from the CLI; [cli.py](src/llm_eval_kit/cli.py), [reliability.py](src/llm_eval_kit/reliability.py)). A numeric
+`Retry-After` header is honoured when it asks for a longer wait, up to 60 s
+([tests/test_retry_after.py](tests/test_retry_after.py)). Bedrock uses botocore's `standard` retry mode with the
+same `--retries` count.
 
 Temperature 0 lowers variance but does not guarantee identical outputs; providers can still return different text
 for the same request. That is why quality checks use a tolerance and why the cache exists.
@@ -179,8 +182,8 @@ behaviour under the same model name. The `groq` job runs the pytest smoke test a
 `drift-report` job opens one issue labelled `drift` titled "Provider drift detected" (or comments on the open one).
 A later clean run adds a comment saying so; closing the issue is left to a person. `drift-report` is the only job
 with `issues: write`. Both jobs write a run summary. The `bedrock` job is skipped with a notice while the
-`AWS_ROLE_ARN` repo variable is unset, so it never fails the nightly. GitHub runs schedules from `main` only and
-pauses them after 60 days without repo activity.
+`AWS_ROLE_ARN` repo variable is unset, so it never fails the nightly. GitHub runs schedules from the default branch
+only, can start them late, and can disable them in a public repo after 60 days without activity.
 
 ## Gates: strict for critical, tolerance for quality
 
@@ -197,7 +200,7 @@ examples:
     expected: "Mock response to: Summarise the refund policy"
     validators:
       - type: regex
-        pattern: "(?i)(api[_-]?key|password)"
+        pattern: "(?i)(api[_-]?key|password|BEGIN PRIVATE KEY)"
         invert: true
   - id: quality-greeting     # not critical: compared with the baseline inside the tolerance
     input: "Say hi"
@@ -253,8 +256,8 @@ examples:
   [tests/test_judge.py](tests/test_judge.py)).
 - Judge calls share the cache (the rubric is part of the key) and the run limits ([calls.py](src/llm_eval_kit/calls.py)).
 
-Judge agreement: [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv) has 20 cases with an
-empty `human_label` column. After labeling them `pass` or `fail`:
+Judge agreement: [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv) has 20 cases, each with a
+`human_label` (`1` pass, `0` fail; `pass` and `fail` also work, blank rows are skipped). To score them with a judge:
 
 ```bash
 python -m llm_eval_kit.agreement examples/judge_agreement/labels.csv --judge-provider groq --out agreement.json
@@ -330,8 +333,9 @@ IAM policy, OIDC trust policy and console steps: [infra/aws/](infra/aws/README.m
   so a catastrophic pattern such as `(a+)+$` fails the check with "regex timed out after 1 s" instead of hanging,
   inverted or not ([config.py](src/llm_eval_kit/config.py),
   [validators/structural.py](src/llm_eval_kit/validators/structural.py), [tests/test_security.py](tests/test_security.py)).
-- Reports, summaries, cache files, S3 uploads and error messages pass through secret redaction: values of env vars
-  named like `*KEY*`, `*TOKEN*`, `*SECRET*`, `*PASSWORD*` are masked ([security.py](src/llm_eval_kit/security.py)).
+- Reports, summaries, cache files, S3 uploads and error messages pass through secret redaction: values (8 characters
+  or longer) of env vars whose names contain `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`, `CREDENTIAL` or `SESSION`
+  are masked ([security.py](src/llm_eval_kit/security.py)).
   A test plants a fake key, makes a mock server echo it in an error and in an answer, and checks it never appears in
   CLI output or the report file (`test_report_and_cli_output_have_no_key` in
   [tests/test_security.py](tests/test_security.py)).
@@ -396,7 +400,7 @@ MIT
 
 Built by Sushant Joshi, an AI engineer who ships ML and LLM features with evidence:
 calibrated models, evaluation gates in CI, safe data access for agents, and AWS Bedrock
-where it adds safety or model choice. Every claim in this README links to code, a test,
+where it adds safety or model choice. Every technical claim in this README links to code, a test,
 a benchmark, a CI run or a live deployment.
 
 - AWS Certified Generative AI Developer - Professional

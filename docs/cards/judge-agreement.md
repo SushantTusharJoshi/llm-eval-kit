@@ -1,10 +1,11 @@
 # Card: does the judge agree with humans?
 
 Code: `compute_agreement` in [src/llm_eval_kit/agreement.py](../../src/llm_eval_kit/agreement.py).
-Sheet: [examples/judge_agreement/labels.csv](../../examples/judge_agreement/labels.csv) (20 rows, `human_label` empty).
+Sheet: [examples/judge_agreement/labels.csv](../../examples/judge_agreement/labels.csv) (20 rows, each with a `human_label` of `1` or `0`).
 Tests: `TestAgreement` in [tests/test_agreement_guardrails.py](../../tests/test_agreement_guardrails.py).
 
-Status: pending. The owner labels the sheet; no agreement number is claimed until then.
+Status: measured on 2026-11-28 with the Groq judge: 90.0% agreement on 20 of 20 labelled rows, Cohen's kappa 0.79, no judge errors
+([run 46142276883](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46142276883), Judge agreement workflow).
 
 ## The question
 
