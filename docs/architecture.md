@@ -28,7 +28,7 @@ flowchart TB
 
     mock["Mock, offline echo<br/>providers/mock.py MockProvider"]
     oai["Groq and OpenAI-compatible, httpx<br/>providers/openai_compat.py"]
-    retry["Timeout and capped exponential backoff<br/>reliability.py call_with_retries()"]
+    retry["Timeout, capped exponential backoff, Retry-After up to 60 s<br/>reliability.py call_with_retries()"]
     bedrock["Bedrock Converse, boto3<br/>providers/bedrock.py"]
     caller --> mock
     caller --> oai --> retry
@@ -36,7 +36,7 @@ flowchart TB
 
     cmp["Comparators<br/>comparators/exact.py, numeric.py, cosine.py"]
     judge["LLM judge, strict JSON verdict<br/>comparators/judge.py parse_verdict()"]
-    val["Structural validators: json, json_keys, length, regex<br/>validators/structural.py"]
+    val["Structural validators: json, json_keys, length, regex (1 s timeout)<br/>validators/structural.py"]
     retr["Retrieval scoring, mock embedder from the CLI<br/>retrieval.py check_retrieval()"]
     guard["Bedrock ApplyGuardrail checks, skipped without<br/>BEDROCK_GUARDRAIL_ID / _VERSION<br/>guardrails.py"]
     runner --> cmp
@@ -64,7 +64,7 @@ flowchart TB
     direction TB
     action["Composite action: setup-python, optional OIDC role,<br/>pip install the kit, run the CLI<br/>action.yml"]
     ciyml["ci.yml, push to main and pull requests<br/>test: ruff + pytest with coverage on Python 3.10, 3.11, 3.12<br/>action-smoke: runs action.yml from the checkout, mock provider,<br/>examples/regression_suite.yaml + baseline"]
-    live["live.yml, push to main and manual only<br/>groq: pytest -m live -k groq with secrets.GROQ_API_KEY<br/>bedrock: only if vars.AWS_ROLE_ARN is set, OIDC role"]
+    live["live.yml, push to main, nightly 06:30 UTC and manual<br/>groq: pytest -m live -k groq plus the drift suite, secrets.GROQ_API_KEY<br/>bedrock: only if vars.AWS_ROLE_ARN is set, OIDC role<br/>drift-report: opens or comments on one drift issue"]
     grd["guardrails.yml, nightly and manual<br/>only if vars.AWS_ROLE_ARN and vars.BEDROCK_GUARDRAIL_ID are set<br/>examples/guardrail_suite.yaml"]
     ciyml --> action
   end
@@ -76,4 +76,4 @@ Notes, each checked against the code:
 - All-mock runs are never cached ([cli.py](../src/llm_eval_kit/cli.py)). The CLI passes an embedder only for the mock provider, so `cosine` cases and retrieval checks need `--provider mock` from the command line ([cli.py](../src/llm_eval_kit/cli.py), [comparators/__init__.py](../src/llm_eval_kit/comparators/__init__.py)).
 - The Bedrock provider relies on botocore's `standard` retry mode instead of `call_with_retries` ([providers/bedrock.py](../src/llm_eval_kit/providers/bedrock.py)).
 - `--update-baseline` writes the baseline only when no critical case fails ([cli.py](../src/llm_eval_kit/cli.py), [regression.py](../src/llm_eval_kit/regression.py)).
-- In the workflows, only the `bedrock` job in `live.yml` and the `guardrails` job get `id-token: write`; everything else runs with `contents: read`.
+- In the workflows, only the `bedrock` job in `live.yml` and the `guardrails` job get `id-token: write`, and only `drift-report` in `live.yml` gets `issues: write`; every workflow defaults to `contents: read`.
