@@ -6,6 +6,7 @@ from llm_eval_kit.comparators.judge import JudgeComparator, JudgeContext
 from llm_eval_kit.comparators.numeric import NumericComparator
 from llm_eval_kit.config import GoldenExample
 from llm_eval_kit.providers.base import Embedder
+from llm_eval_kit.rubrics import PRESETS_NEEDING_CONTEXT, resolve_rubric
 
 
 def get_comparator(
@@ -35,10 +36,15 @@ def get_comparator(
     if name == "judge":
         if judge is None:
             raise ValueError("Judge comparator requires a judge provider (add a judge: block to the suite)")
-        rubric = example.rubric or judge.config.rubric
+        cfg = judge.config
+        rubric, preset = resolve_rubric(example.rubric, example.rubric_preset, cfg.rubric, cfg.rubric_preset)
         if not rubric:
-            raise ValueError("Judge comparator requires a rubric on the case or in the judge: block")
-        return JudgeComparator(judge, rubric=rubric, question=example.input)
+            raise ValueError("Judge comparator requires a rubric or rubric_preset on the case or in the judge: block")
+        if preset in PRESETS_NEEDING_CONTEXT and not example.context:
+            raise ValueError(f"rubric_preset {preset} needs a context (the source passage) on the case")
+        return JudgeComparator(
+            judge, rubric=rubric, question=example.input, context=example.context, rubric_preset=preset
+        )
 
     raise ValueError(f"Unknown comparator '{name}'. Available: cosine, exact, judge, numeric")
 

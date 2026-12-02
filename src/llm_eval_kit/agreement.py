@@ -4,6 +4,8 @@ The labeling sheet is a CSV with columns
 ``id, prompt, output, reference, rubric, human_label``. A human fills
 ``human_label`` with ``pass`` or ``fail``; blank rows are unlabeled and
 ignored. Until at least one row is labeled the status is ``pending``.
+Two optional columns measure the built-in rubrics: ``rubric_preset`` (a
+preset name, used instead of ``rubric``) and ``context`` (the source passage).
 
 Usage::
 
@@ -24,6 +26,7 @@ from llm_eval_kit.config import JudgeConfig
 from llm_eval_kit.providers.base import LLMProvider, ProviderError
 from llm_eval_kit.providers.factory import PROVIDER_NAMES, build_provider
 from llm_eval_kit.reliability import Budget, BudgetExceeded, RunLimits
+from llm_eval_kit.rubrics import PRESET_RUBRICS, PRESETS_NEEDING_CONTEXT, resolve_rubric
 from llm_eval_kit.security import redact
 
 SHEET_COLUMNS = ["id", "prompt", "output", "reference", "rubric", "human_label"]
@@ -102,10 +105,19 @@ def judge_sheet(
     ctx = JudgeContext(caller=caller or ModelCaller(), provider=provider, config=config)
     decisions: dict[str, bool | None] = {}
     for row in rows:
-        rubric = row.get("rubric") or config.rubric
+        row_preset = (row.get("rubric_preset") or "").strip() or None
+        context = row.get("context") or None
+        if row_preset is not None and row_preset not in PRESET_RUBRICS:
+            raise ValueError(f"row {row['id']}: unknown rubric_preset {row_preset!r}; use one of {sorted(PRESET_RUBRICS)}")
+        if row_preset and row.get("rubric"):
+            raise ValueError(f"row {row['id']}: set either rubric or rubric_preset, not both")
+        rubric, preset = resolve_rubric(row.get("rubric"), row_preset, config.rubric, config.rubric_preset)
         if not rubric:
             raise ValueError(f"row {row['id']}: no rubric")
-        res = JudgeComparator(ctx, rubric=rubric, question=row["prompt"]).compare(row["output"], row.get("reference", ""))
+        if preset in PRESETS_NEEDING_CONTEXT and not context:
+            raise ValueError(f"row {row['id']}: rubric_preset {preset} needs a context")
+        comparator = JudgeComparator(ctx, rubric=rubric, question=row["prompt"], context=context, rubric_preset=preset)
+        res = comparator.compare(row["output"], row.get("reference", ""))
         decisions[row["id"]] = None if res.error else res.passed
     return decisions
 

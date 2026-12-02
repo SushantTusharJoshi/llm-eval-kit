@@ -8,9 +8,17 @@ import hashlib
 from typing import Literal
 
 import regex
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from llm_eval_kit.rubrics import RubricPreset
 
 MAX_REGEX_PATTERN_LEN = 500
+
+
+def _check_one_rubric_source(rubric: str | None, rubric_preset: str | None) -> None:
+    """``rubric`` (free text) and ``rubric_preset`` (a built-in name) are alternatives, never both."""
+    if rubric and rubric_preset:
+        raise ValueError("set either rubric or rubric_preset, not both")
 
 
 class ValidatorConfig(BaseModel):
@@ -55,8 +63,17 @@ class GoldenExample(BaseModel):
     # Set it directly, or set check_type to one of the suite's critical_check_types.
     critical: bool | None = None
     check_type: str | None = None
-    # LLM judge (comparator: judge): the rubric the judge scores against.
+    # LLM judge (comparator: judge): the rubric the judge scores against, as free
+    # text or as a built-in preset name (faithfulness, relevance, harm).
     rubric: str | None = None
+    rubric_preset: RubricPreset | None = None
+    # Source passage shown to the judge in <context> tags; faithfulness is judged against it.
+    context: str | None = None
+
+    @model_validator(mode="after")
+    def _one_rubric_source(self):
+        _check_one_rubric_source(self.rubric, self.rubric_preset)
+        return self
 
 
 def example_id(example: GoldenExample) -> str:
@@ -93,6 +110,12 @@ class JudgeConfig(BaseModel):
     max_tokens: int = Field(default=1024, gt=0)
     pass_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
     rubric: str | None = None  # default rubric when a case has none
+    rubric_preset: RubricPreset | None = None  # or a built-in preset as the default
+
+    @model_validator(mode="after")
+    def _one_rubric_source(self):
+        _check_one_rubric_source(self.rubric, self.rubric_preset)
+        return self
 
 
 class GuardrailExample(BaseModel):

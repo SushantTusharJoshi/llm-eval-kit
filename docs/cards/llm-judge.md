@@ -31,6 +31,11 @@ flowchart TD
   model under test never leak into it (tested). A warning is added when the judge is the same model.
 - The candidate output is wrapped in `<candidate>` tags and the system prompt says it is data, not instructions.
 - Judge calls go through the same cache and budget; the rubric is part of the cache key.
+- Built-in rubrics (`rubric_preset: faithfulness | relevance | harm`, [rubrics.py](../../src/llm_eval_kit/rubrics.py))
+  resolve to plain rubric text, so they reach the prompt and the cache key like a free-text rubric. An unknown name
+  or both `rubric` and `rubric_preset` fail at load time instead of silently grading with the wrong rubric.
+- A case's `context` (source passage) goes into `<context>` tags and the cache key. `faithfulness` without it is an
+  error, never a pass. Tests: [tests/test_rubrics.py](../../tests/test_rubrics.py).
 
 ## Interviewer questions and how the code answers
 

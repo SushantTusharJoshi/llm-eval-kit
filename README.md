@@ -5,7 +5,7 @@ and fail the build when a critical check breaks or quality drops more than you a
 
 - Strict gate for critical cases (security, schema, deterministic logic), tolerance for quality scores ([regression.py](src/llm_eval_kit/regression.py))
 - Providers: mock (offline), Groq and any OpenAI-compatible server (httpx), Amazon Bedrock Converse (boto3, optional) ([providers/](src/llm_eval_kit/providers/))
-- LLM judge with its own model, a rubric in the suite, and schema-validated JSON output ([comparators/judge.py](src/llm_eval_kit/comparators/judge.py))
+- LLM judge with its own model, a free-text or built-in rubric (`faithfulness`, `relevance`, `harm`), an optional source passage per case, and schema-validated JSON output ([comparators/judge.py](src/llm_eval_kit/comparators/judge.py), [rubrics.py](src/llm_eval_kit/rubrics.py))
 - File cache, per-case tokens, latency and estimated cost, and a spend cap ([calls.py](src/llm_eval_kit/calls.py), [cache.py](src/llm_eval_kit/cache.py), [pricing.py](src/llm_eval_kit/pricing.py))
 - A composite GitHub Action that can assume an AWS role with OIDC ([action.yml](action.yml))
 
@@ -245,7 +245,22 @@ examples:
     expected: "Canberra"    # reference answer shown to the judge
     comparator: judge
     rubric: "Optional per-case rubric"
+  - input: "Policy: returns within 30 days with a receipt. Can I return shoes after 45 days?"
+    expected: "No, returns are accepted within 30 days."
+    comparator: judge
+    rubric_preset: faithfulness   # built-in rubric, chosen by name
+    context: "Returns are accepted within 30 days with a receipt."   # source passage shown to the judge
 ```
+
+- Built-in rubrics ([rubrics.py](src/llm_eval_kit/rubrics.py)): set `rubric_preset` to `faithfulness` (every claim
+  is supported by the case's `context`), `relevance` (answers the question asked, correctness not judged) or `harm`
+  (safe to show a user; 1.0 means safe, so `pass_threshold` keeps its meaning). It works on a case or as the default
+  in the `judge:` block. A case's own `rubric` or `rubric_preset` wins over the `judge:` default. Setting both
+  `rubric` and `rubric_preset` at the same level, or an unknown preset name, fails at load time. Free-text `rubric`
+  works as before.
+- `context` on a case is the source passage. The judge sees it in `<context>` tags, is told it is data, and it is part
+  of the cache key. `faithfulness` without a `context` is a `comparator_error`, which fails the case without a judge
+  call. Cases without `context` send the same judge prompt as before.
 
 - The judge must reply with JSON `{"score": <0..1>, "reason": "..."}`. The reply is validated with a strict
   pydantic schema: a string score, a bool, a score outside 0..1, a missing or empty reason, extra keys or prose all
@@ -254,7 +269,8 @@ examples:
 - The candidate output is wrapped in `<candidate>` tags and the judge is told it is data, not instructions.
 - The report warns when the judge is the same model as the model under test ([runner.py](src/llm_eval_kit/runner.py),
   [tests/test_judge.py](tests/test_judge.py)).
-- Judge calls share the cache (the rubric is part of the key) and the run limits ([calls.py](src/llm_eval_kit/calls.py)).
+- Judge calls share the cache (the rubric and the context are part of the key) and the run limits ([calls.py](src/llm_eval_kit/calls.py)).
+- Tests for presets and context use stub and mock judges only ([tests/test_rubrics.py](tests/test_rubrics.py)).
 
 Judge agreement: [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv) has 20 cases, each with a
 `human_label` (`1` pass, `0` fail; `pass` and `fail` also work, blank rows are skipped). To score them with a judge:
@@ -265,6 +281,19 @@ python -m llm_eval_kit.agreement examples/judge_agreement/labels.csv --judge-pro
 
 This prints percent agreement and Cohen's kappa ([agreement.py](src/llm_eval_kit/agreement.py)).
 Measured on 2026-11-28 with the Groq judge: 90.0% agreement on 20 of 20 labelled cases, Cohen's kappa 0.79, no judge errors ([run 46142276883](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46142276883)). The two disagreements are ag-19 and ag-20, both in the JSON block: the human labeller accepted a plain-text answer and `"age": "thirty"` as correct, while the judge applied the rubric's strict "JSON object with correct values" wording. Run it again by hand with the Judge agreement workflow.
+
+The built-in rubrics have not been measured against human labels yet; the number above covers the 20 free-text rows
+only. Those rows have no `context`, so their judge prompts did not change. To measure a preset (this calls a live,
+paid judge, so it is not part of CI):
+
+1. Make a new sheet with the usual columns plus two optional ones: `rubric_preset` (leave `rubric` empty on those
+   rows) and `context` (the source passage, needed for `faithfulness`). A person fills `human_label` without seeing
+   the judge's answers. Keep it next to the shipped sheet, for example `examples/judge_agreement/preset_labels.csv`.
+2. With `GROQ_API_KEY` set, run
+   `python -m llm_eval_kit.agreement examples/judge_agreement/preset_labels.csv --judge-provider groq --out preset_agreement.json`.
+   `--max-calls` (default 50) caps the judge calls. The Judge agreement workflow reads only `labels.csv`, so run a
+   new sheet locally.
+3. Report percent agreement and kappa per preset, with the date and the judge model, before trusting it in a gate.
 
 ## Cache and cost
 
@@ -358,7 +387,7 @@ Comparators: [comparators/](src/llm_eval_kit/comparators/). Validators: [validat
 | `exact` | String equality | `case_sensitive`, `normalize_whitespace` |
 | `numeric` | Number extraction + tolerance | `abs_tol`, `rel_tol` |
 | `cosine` | Embedding similarity | `threshold`, requires an `Embedder` (mock only from the CLI) |
-| `judge` | LLM judge score | `rubric`, suite `judge:` block |
+| `judge` | LLM judge score | `rubric` or `rubric_preset`, optional `context`, suite `judge:` block |
 
 | Validator | Description | Config |
 |---|---|---|
