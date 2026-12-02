@@ -145,3 +145,26 @@ class TestRunSuite:
         summary = report.summary()
         assert "summary-test" in summary
         assert "PASSED" in summary
+
+    def test_failed_retrieval_check_fails_the_gate(self):
+        # pass_rate 1.0 and every golden case passes, but one retrieval check fails.
+        suite = EvalSuite(
+            name="retrieval-gate",
+            pass_rate=1.0,
+            examples=[GoldenExample(input="ping", expected="Mock response to: ping")],
+            retrieval_examples=[
+                RetrievalExample(query="reset password", context_chunks=["unrelated text about cats"], threshold=0.99),
+            ],
+        )
+        report = run_suite(suite, MockProvider(), MockEmbedder(dim=64))
+        assert report.pass_rate == 1.0
+        assert not report.retrieval_results[0].passed
+        assert not report.gate_passed
+        assert "FAILED" in report.summary()
+
+    def test_retrieval_without_embedder_fails_the_gate(self):
+        suite = EvalSuite(
+            name="no-embedder-gate",
+            retrieval_examples=[RetrievalExample(query="q", context_chunks=["chunk"], threshold=0.5)],
+        )
+        assert not run_suite(suite, MockProvider()).gate_passed

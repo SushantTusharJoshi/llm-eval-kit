@@ -258,6 +258,9 @@ Rules ([regression.py](src/llm_eval_kit/regression.py), tests in [tests/test_reg
 - Non-critical pass rate and mean score, over cases present in both runs, may drop by at most the tolerance.
   A drop inside the tolerance exits 0.
 - Errors (provider error, judge malformed, run limit reached) count as failures, never passes.
+- A failed retrieval check (average score under its threshold, an embedder error, or no embedder) fails the run and
+  exits 1, whatever the pass rate ([runner.py](src/llm_eval_kit/runner.py), tests in
+  [tests/test_runner.py](tests/test_runner.py)).
 - The baseline is a small sorted JSON file meant to be reviewed in pull requests.
   `--update-baseline` refuses to write one while a critical case fails.
 

@@ -117,6 +117,23 @@ class TestCLIStage2:
         assert main(args + ["--no-cache"]) == 0
         assert len(stub.calls) == 2
 
+    def test_failed_retrieval_check_exits_1(self, tmp_path, capsys):
+        data = {
+            "name": "r",
+            "pass_rate": 1.0,
+            "examples": [{"input": "ping", "expected": "Mock response to: ping"}],
+            "retrieval_examples": [
+                {"query": "reset password", "context_chunks": ["unrelated text about cats"], "threshold": 0.99}
+            ],
+        }
+        path = tmp_path / "retr_fail.yaml"
+        path.write_text(yaml.dump(data))
+        report = tmp_path / "r.json"
+        assert main(["--mock", str(path), "--report", str(report)]) == 1
+        out = capsys.readouterr().out
+        assert "Status: FAILED" in out and "Retrieval: 0/1 passed" in out
+        assert json.loads(report.read_text())["gate_passed"] is False
+
     def test_bad_provider_config_exits_1(self, passing_suite, monkeypatch, capsys):
         monkeypatch.delenv("BEDROCK_MODEL_ID", raising=False)
         assert main([passing_suite, "--provider", "bedrock"]) == 1

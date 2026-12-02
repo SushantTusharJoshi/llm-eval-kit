@@ -44,7 +44,8 @@ def run_suite(
     ``caller`` carries the cache and run limits; without one, calls are uncached
     and unlimited, which matches the old behaviour. ``judge_provider`` is the
     model used by ``comparator: judge`` cases, configured by the suite's
-    ``judge:`` block. The gate fails if any critical case fails.
+    ``judge:`` block. The gate fails if any critical case or any retrieval
+    check fails.
     """
     caller = caller or ModelCaller()
     results: list[ExampleResult] = []
@@ -208,5 +209,9 @@ def run_suite(
         guardrail_results=guardrail_results,
         warnings=warnings,
     )
-    report.gate_passed = rate >= suite.pass_rate and stopped_reason is None and not report.critical_failures
+    # A failed retrieval check (low score, embedder error, or no embedder) fails the run, like a failed case.
+    retrieval_ok = all(r.passed for r in retrieval_results)
+    report.gate_passed = (
+        rate >= suite.pass_rate and stopped_reason is None and not report.critical_failures and retrieval_ok
+    )
     return report
