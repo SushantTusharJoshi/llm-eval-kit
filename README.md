@@ -15,7 +15,7 @@ Status on `main`, with evidence:
 | What | Status | Evidence |
 |---|---|---|
 | Unit tests, lint, action smoke test (mock) | Pass | [CI run 46215858748](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46215858748), [ci.yml](.github/workflows/ci.yml) |
-| Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 46215858735](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46215858735), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
+| Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
 | Bedrock Converse provider | Unverified: stub-tested only; the AWS account cannot call Bedrock yet | [tests/test_providers.py](tests/test_providers.py) |
 | Bedrock Guardrails suite | Unverified: stub-tested only, same reason | [tests/test_agreement_guardrails.py](tests/test_agreement_guardrails.py), [guardrails.yml](.github/workflows/guardrails.yml) |
 | LLM judge agreement with people | Measured: 90% agreement, Cohen's kappa 0.79 on 20 hand-labelled cases (Groq judge, run 46142276883) | [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv), [agreement.yml](.github/workflows/agreement.yml) |
@@ -127,7 +127,7 @@ print(report.to_json())  # redacted JSON report
 | Provider | Flag | Settings |
 |---|---|---|
 | Groq | `--provider groq` | key `GROQ_API_KEY`; base URL `https://api.groq.com/openai/v1`; model `GROQ_MODEL` or `openai/gpt-oss-120b`; `reasoning_effort: low` is sent only for gpt-oss models |
-| OpenAI-compatible | `--provider openai` | key `OPENAI_API_KEY`; `--base-url` or `OPENAI_BASE_URL`; `--model` or `OPENAI_MODEL` |
+| OpenAI-compatible | `--provider openai` | key `OPENAI_API_KEY`; `--base-url` or `OPENAI_BASE_URL` (https, or http only for `localhost` or `127.0.0.1`); `--model` or `OPENAI_MODEL` |
 | Bedrock Converse | `--provider bedrock` | `pip install ".[bedrock]"`; `--model` or `BEDROCK_MODEL_ID`; `--region` or `AWS_REGION`; normal AWS credentials |
 
 Code: [providers/openai_compat.py](src/llm_eval_kit/providers/openai_compat.py),
@@ -135,7 +135,7 @@ Code: [providers/openai_compat.py](src/llm_eval_kit/providers/openai_compat.py),
 API reported. Tests use an httpx mock transport, a fake Bedrock client and botocore's Stubber
 ([tests/test_providers.py](tests/test_providers.py)).
 
-Status: the Groq live smoke test passed on `main` ([run 46037535775](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46037535775),
+Status: the Groq live smoke test passed on `main` ([run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118),
 `groq` job in [live.yml](.github/workflows/live.yml)): one real completion with token counts, then a one-case suite
 with a priced result ([tests/live/test_live_providers.py](tests/live/test_live_providers.py)). The Bedrock provider is
 unverified: its request and response handling is tested against stubs only, and the `bedrock` live job is skipped
@@ -258,6 +258,9 @@ Rules ([regression.py](src/llm_eval_kit/regression.py), tests in [tests/test_reg
 - Non-critical pass rate and mean score, over cases present in both runs, may drop by at most the tolerance.
   A drop inside the tolerance exits 0.
 - Errors (provider error, judge malformed, run limit reached) count as failures, never passes.
+- A failed retrieval check (average score under its threshold, an embedder error, or no embedder) fails the run and
+  exits 1, whatever the pass rate ([runner.py](src/llm_eval_kit/runner.py), tests in
+  [tests/test_runner.py](tests/test_runner.py)).
 - The baseline is a small sorted JSON file meant to be reviewed in pull requests.
   `--update-baseline` refuses to write one while a critical case fails.
 
@@ -307,6 +310,11 @@ examples:
   make the case an error (`judge_malformed`), which fails it
   ([comparators/judge.py](src/llm_eval_kit/comparators/judge.py), [tests/test_judge.py](tests/test_judge.py)).
 - The candidate output is wrapped in `<candidate>` tags and the judge is told it is data, not instructions.
+- The judge key goes to the judge's `base_url` as a Bearer token, so a suite decides where the key is sent. The
+  `judge:` block's `base_url` gets the embedder's rule: `https`, or plain `http` only for `localhost` or
+  `127.0.0.1`. Anything else is refused at load time with a fixed message that does not repeat the URL
+  ([config.py](src/llm_eval_kit/config.py), [loader.py](src/llm_eval_kit/loader.py)). The rule stops plain-text
+  `http`, not a chosen `https` host: a suite can still name any `https` endpoint, so review suite files like code.
 - The report warns when the judge is the same model as the model under test ([runner.py](src/llm_eval_kit/runner.py),
   [tests/test_judge.py](tests/test_judge.py)).
 - Judge calls share the cache (the rubric and the context are part of the key) and the run limits ([calls.py](src/llm_eval_kit/calls.py)).
@@ -344,7 +352,9 @@ paid judge, so it is not part of CI):
   `--no-cache` bypasses it. All-mock runs are never cached. Embedding vectors use their own key (provider, model,
   base URL, text) under `<cache-dir>/embeddings/` ([cache.py](src/llm_eval_kit/cache.py) `EmbeddingCache`).
 - The report has per-case `input_tokens`, `output_tokens`, `latency_ms`, `cost_usd` and `cached`, plus totals.
-  Cached calls are reported separately and kept out of live latency and cost totals.
+  Cached calls are reported separately and kept out of live latency and cost totals. A cached row has
+  `latency_ms: null`, because no live call was made. `usage.by_role.<role>.cost_usd` is the live cost of that role
+  (`model` or `judge`) and is `null` when none of its live calls had a price.
 - Cost comes from a small dated price table ([pricing.py](src/llm_eval_kit/pricing.py), USD per 1M tokens, checked
   2026-11-27):
 
@@ -397,7 +407,8 @@ IAM policy, OIDC trust policy and console steps: [infra/aws/](infra/aws/README.m
 ## Security notes
 
 - Suites load with `yaml.safe_load` only ([loader.py](src/llm_eval_kit/loader.py)); a `!!python/object` tag is
-  rejected ([tests/test_security.py](tests/test_security.py)).
+  rejected ([tests/test_security.py](tests/test_security.py)). The CLI prints an `Error:` line for a rejected tag or a
+  YAML syntax error and exits 1 ([cli.py](src/llm_eval_kit/cli.py), [tests/test_cli.py](tests/test_cli.py)).
 - Regex patterns are limited to 500 characters and compiled at load time; the regex validator refuses outputs over
   100,000 characters, and runs each pattern through the `regex` module with a 1 s timeout (Python's `re` has none),
   so a catastrophic pattern such as `(a+)+$` fails the check with "regex timed out after 1 s" instead of hanging,
@@ -409,6 +420,12 @@ IAM policy, OIDC trust policy and console steps: [infra/aws/](infra/aws/README.m
   A test plants a fake key, makes a mock server echo it in an error and in an answer, and checks it never appears in
   CLI output or the report file (`test_report_and_cli_output_have_no_key` in
   [tests/test_security.py](tests/test_security.py)).
+- Every base URL that receives a key follows one rule: `https`, or plain `http` only for `localhost` or `127.0.0.1`.
+  That covers the suite's `embedder:` and `judge:` blocks and also `--base-url`, `OPENAI_BASE_URL`,
+  `GROQ_BASE_URL` and `OPENAI_EMBEDDING_BASE_URL`, which the person running the kit sets
+  ([providers/openai_compat.py](src/llm_eval_kit/providers/openai_compat.py), `TestBaseUrlFence` in
+  [tests/test_security.py](tests/test_security.py)). For a model server on another machine without TLS, reach it
+  through a tunnel or port forward on `localhost`.
 - Provider and embedder `repr()` never includes the key ([tests/test_providers.py](tests/test_providers.py),
   [tests/test_embeddings.py](tests/test_embeddings.py)).
 - Workflows pin actions by commit SHA, default to `contents: read`, and grant `id-token: write` only to the job that

@@ -114,6 +114,15 @@ class JudgeConfig(BaseModel):
     rubric: str | None = None  # default rubric when a case has none
     rubric_preset: RubricPreset | None = None  # or a built-in preset as the default
 
+    @field_validator("base_url")
+    @classmethod
+    def _base_url_is_safe(cls, v: str | None) -> str | None:
+        # The judge key goes to base_url as a Bearer token, so the embedder's rule applies.
+        problem = None if v is None else base_url_problem(v, "judge")
+        if problem:
+            raise ValueError(problem)
+        return v
+
     @model_validator(mode="after")
     def _one_rubric_source(self):
         _check_one_rubric_source(self.rubric, self.rubric_preset)
@@ -138,11 +147,17 @@ def api_key_env_problem(name: object) -> str | None:
     )
 
 
-def base_url_problem(url: object) -> str | None:
-    """Why ``url`` is not allowed as an embedder base URL, or None. The message never repeats the URL."""
-    problem = "embedder: base_url must be an https URL, or http only for localhost or 127.0.0.1"
+def base_url_problem(url: object, owner: str = "embedder") -> str | None:
+    """Why ``url`` is not allowed as a base URL that receives an API key, or None.
+
+    Used for the embedder, the judge and the chat providers. ``owner`` starts the
+    message. The message never repeats the URL.
+    """
+    problem = f"{owner}: base_url must be an https URL, or http only for localhost or 127.0.0.1"
     if not isinstance(url, str):
         return problem
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
+        return problem  # spaces, tabs, newlines or control characters: never a URL to send a key to
     try:
         parts = urlsplit(url)
         host = parts.hostname

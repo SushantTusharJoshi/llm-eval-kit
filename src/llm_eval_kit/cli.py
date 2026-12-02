@@ -10,6 +10,8 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
+import yaml
+
 from llm_eval_kit import __version__
 from llm_eval_kit.cache import DEFAULT_CACHE_DIR, EmbeddingCache, ResultCache
 from llm_eval_kit.calls import ModelCaller, provider_region
@@ -113,6 +115,12 @@ def main(argv: list[str] | None = None) -> int:
     except (FileNotFoundError, ValueError) as e:
         print(f"Error: {redact(str(e))}", file=sys.stderr)
         return 1
+    except yaml.YAMLError as e:  # bad syntax or an unsafe tag; safe_load refused it, nothing ran
+        mark = getattr(e, "problem_mark", None)
+        where = f" (line {mark.line + 1}, column {mark.column + 1})" if mark is not None else ""
+        problem = getattr(e, "problem", None) or type(e).__name__
+        print(f"Error: suite is not valid YAML{where}: {redact(str(problem))}", file=sys.stderr)
+        return 1
 
     provider_name = "mock" if args.mock else args.provider
     if provider_name is None:
@@ -185,7 +193,7 @@ def main(argv: list[str] | None = None) -> int:
                 cache=None if args.no_cache else EmbeddingCache(args.cache_dir),
             )
         except ValueError as e:
-            print(f"Error: embedder: {redact(str(e))}", file=sys.stderr)
+            print(f"Error: {redact(str(e))}", file=sys.stderr)  # every embedder message already names the embedder
             return 1
 
     # Mock calls are free and deterministic, so an all-mock run is never cached.

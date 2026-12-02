@@ -174,6 +174,31 @@ class TestRetriesAndBudget:
 
 
 class TestReportUsage:
+    def test_cached_row_reports_no_live_latency(self, tmp_path):
+        p = StubProvider(responses={"q": "a"})
+        suite = EvalSuite(examples=[GoldenExample(id="c1", input="q", expected="a")])
+        first = run_suite(suite, p, caller=ModelCaller(cache=ResultCache(tmp_path)))
+        second = run_suite(suite, p, caller=ModelCaller(cache=ResultCache(tmp_path)))
+        assert len(p.calls) == 1
+        assert first.results[0].latency_ms == 12.5 and first.results[0].cached is False
+        row = second.to_dict()["results"][0]
+        assert row["cached"] is True
+        assert row["latency_ms"] is None  # a cached run never reports live latency
+        assert second.to_dict()["usage"]["live_latency_ms_mean"] is None
+
+    def test_by_role_cost_is_null_when_every_call_is_unpriced(self):
+        class Unpriced(StubProvider):
+            model = "no-price-model"
+
+        report = run_suite(EvalSuite(examples=[GoldenExample(input="q", expected="x")]), Unpriced())
+        usage = report.to_dict()["usage"]
+        assert usage["live_cost_usd"] is None and usage["live_unpriced_calls"] == 1
+        assert usage["by_role"]["model"]["cost_usd"] is None
+
+    def test_by_role_cost_is_summed_when_priced(self):
+        report = run_suite(EvalSuite(examples=[GoldenExample(input="q", expected="x")]), StubProvider())
+        assert report.to_dict()["usage"]["by_role"]["model"]["cost_usd"] == pytest.approx(0.00045)
+
     def test_per_case_tokens_cost_latency(self):
         p = StubProvider(responses={"q": "a"})
         report = run_suite(EvalSuite(examples=[GoldenExample(input="q", expected="a")]), p)

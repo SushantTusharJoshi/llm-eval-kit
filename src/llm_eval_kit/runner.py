@@ -44,7 +44,8 @@ def run_suite(
     ``caller`` carries the cache and run limits; without one, calls are uncached
     and unlimited, which matches the old behaviour. ``judge_provider`` is the
     model used by ``comparator: judge`` cases, configured by the suite's
-    ``judge:`` block. The gate fails if any critical case fails.
+    ``judge:`` block. The gate fails if any critical case or any retrieval
+    check fails.
     """
     caller = caller or ModelCaller()
     results: list[ExampleResult] = []
@@ -118,6 +119,14 @@ def run_suite(
                     all_validators_passed = False
 
         passed = cmp_result.passed and all_validators_passed and cmp_result.error is None
+        # Name the check that failed: a failed validator, not the comparator's "Exact match".
+        detail = cmp_result.detail
+        failed_checks = "; ".join(v["detail"] for v in val_results if not v["passed"])
+        if failed_checks:
+            if cmp_result.passed:
+                detail = f"Validator failed: {failed_checks}"
+            else:
+                detail = f"{detail}; validator failed: {failed_checks}"
 
         results.append(
             ExampleResult(
@@ -127,7 +136,7 @@ def run_suite(
                 comparator=example.comparator,
                 passed=passed,
                 score=cmp_result.score,
-                detail=cmp_result.detail,
+                detail=detail,
                 validator_results=val_results,
                 tags=example.tags,
                 id=example_id(example),
@@ -208,5 +217,9 @@ def run_suite(
         guardrail_results=guardrail_results,
         warnings=warnings,
     )
-    report.gate_passed = rate >= suite.pass_rate and stopped_reason is None and not report.critical_failures
+    # A failed retrieval check (low score, embedder error, or no embedder) fails the run, like a failed case.
+    retrieval_ok = all(r.passed for r in retrieval_results)
+    report.gate_passed = (
+        rate >= suite.pass_rate and stopped_reason is None and not report.critical_failures and retrieval_ok
+    )
     return report

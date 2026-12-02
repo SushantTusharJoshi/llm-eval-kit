@@ -1,5 +1,12 @@
 # Example workflow for a repo that USES llm-eval-kit. Copy to .github/workflows/llm-eval.yml.
 # Not active in this repo (it lives under examples/).
+#
+# Pinning: every action below is pinned to a full 40-character commit SHA with the version in a
+# comment, the way this repo's own workflows are. A tag or a branch such as @main can be moved to new
+# code; a commit SHA cannot. That covers actions/checkout, actions/upload-artifact and llm-eval-kit
+# itself (its action.yml pins setup-python and configure-aws-credentials the same way). To upgrade,
+# read the diff between the old and new commit, then change the SHA and the comment together.
+# Dependabot (package-ecosystem: github-actions) can open those pull requests for you.
 name: LLM regression gate
 
 on:
@@ -17,8 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Pin to a commit SHA of llm-eval-kit in real use.
-      - uses: SushantTusharJoshi/llm-eval-kit@main
+      - uses: SushantTusharJoshi/llm-eval-kit@ad538094cc519223bacf56b02f245344349e9f13 # main 2026-12-02
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         with:
@@ -27,7 +33,7 @@ jobs:
           provider: groq
           max-cost: "0.50"
           extra-args: "--max-calls 200"
-      - uses: actions/upload-artifact@v4 # pin by SHA in real use
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: llm-eval-report
@@ -45,7 +51,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: SushantTusharJoshi/llm-eval-kit@main
+      - uses: SushantTusharJoshi/llm-eval-kit@ad538094cc519223bacf56b02f245344349e9f13 # main 2026-12-02
         env:
           BEDROCK_MODEL_ID: ${{ vars.BEDROCK_MODEL_ID }}
         with:

@@ -42,6 +42,15 @@ def _check_embedder_block(raw: dict) -> None:
             raise ValueError(problem)
 
 
+def _check_judge_block(raw: dict) -> None:
+    """Check the judge base_url before pydantic, whose errors would echo the URL. Fixed text only."""
+    block = raw.get("judge")
+    if isinstance(block, dict) and block.get("base_url") is not None:
+        problem = base_url_problem(block["base_url"], "judge")
+        if problem:
+            raise ValueError(problem)
+
+
 def load_suite(path: str | Path) -> EvalSuite:
     """Load and validate an eval suite from a YAML or JSON file.
 
@@ -69,4 +78,5 @@ def load_suite(path: str | Path) -> EvalSuite:
         raise ValueError(f"Expected a mapping at top level, got {type(raw).__name__}")
 
     _check_embedder_block(raw)
+    _check_judge_block(raw)
     return EvalSuite(**raw)

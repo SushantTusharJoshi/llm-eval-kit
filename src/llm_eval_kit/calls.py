@@ -102,9 +102,11 @@ class ModelCaller:
         t = UsageTotals()
         live_cost = cached_cost = 0.0
         live_priced = cached_priced = 0
+        role_priced: dict[str, int] = {}
         for rec in self.ledger:
             c = rec.completion
             role = t.by_role.setdefault(rec.role, {"live_calls": 0, "cached_calls": 0, "cost_usd": 0.0})
+            role_priced.setdefault(rec.role, 0)
             if c.cached:
                 t.cached_calls += 1
                 t.cached_input_tokens += c.input_tokens or 0
@@ -125,6 +127,10 @@ class ModelCaller:
                 live_cost += rec.cost_usd
                 live_priced += 1
                 role["cost_usd"] += rec.cost_usd
+                role_priced[rec.role] += 1
+        for name, priced in role_priced.items():
+            if not priced:  # unknown cost is null, not 0.0, as for live_cost_usd
+                t.by_role[name]["cost_usd"] = None
         t.live_cost_usd = live_cost if live_priced else None
         t.cached_cost_usd = cached_cost if cached_priced else None
         t.live_latency_ms_mean = t.live_latency_ms_total / t.live_calls if t.live_calls else None
