@@ -313,7 +313,8 @@ examples:
 - The judge key goes to the judge's `base_url` as a Bearer token, so a suite decides where the key is sent. The
   `judge:` block's `base_url` gets the embedder's rule: `https`, or plain `http` only for `localhost` or
   `127.0.0.1`. Anything else is refused at load time with a fixed message that does not repeat the URL
-  ([config.py](src/llm_eval_kit/config.py), [loader.py](src/llm_eval_kit/loader.py)).
+  ([config.py](src/llm_eval_kit/config.py), [loader.py](src/llm_eval_kit/loader.py)). The rule stops plain-text
+  `http`, not a chosen `https` host: a suite can still name any `https` endpoint, so review suite files like code.
 - The report warns when the judge is the same model as the model under test ([runner.py](src/llm_eval_kit/runner.py),
   [tests/test_judge.py](tests/test_judge.py)).
 - Judge calls share the cache (the rubric and the context are part of the key) and the run limits ([calls.py](src/llm_eval_kit/calls.py)).

@@ -190,3 +190,20 @@ class TestCLIMessages:
         err = capsys.readouterr().err
         assert err.startswith("Error: embedder: base_url must")
         assert "embedder: embedder:" not in err
+
+
+def test_failed_retrieval_check_is_explained_in_the_summary(tmp_path, capsys):
+    """A run that fails only on retrieval must say why, not just FAILED."""
+    data = {
+        "name": "r",
+        "pass_rate": 1.0,
+        "examples": [{"input": "ping", "expected": "Mock response to: ping"}],
+        "retrieval_examples": [
+            {"query": "reset password", "context_chunks": ["unrelated text about cats"], "threshold": 0.99}
+        ],
+    }
+    path = tmp_path / "retr_fail.yaml"
+    path.write_text(yaml.dump(data))
+    assert main(["--mock", str(path)]) == 1
+    out = capsys.readouterr().out
+    assert "[FAIL] Retrieval check 1:" in out

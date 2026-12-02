@@ -102,6 +102,9 @@ class EvalReport:
         if self.retrieval_results:
             ret_passed = sum(1 for r in self.retrieval_results if r.passed)
             lines.append(f"Retrieval: {ret_passed}/{len(self.retrieval_results)} passed")
+            for i, r in enumerate(self.retrieval_results, 1):
+                if not r.passed:
+                    lines.append(f"  [FAIL] Retrieval check {i}: {r.detail}")
 
         u = self.usage
         if u.live_calls or u.cached_calls:

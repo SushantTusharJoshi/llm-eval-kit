@@ -200,3 +200,14 @@ class TestRegexLimits:
         miss = validate_regex("no phone number here", cfg)
         assert not miss.passed
         assert "not found" in miss.detail
+
+
+def test_base_url_with_whitespace_or_control_characters_is_refused():
+    """httpx rejects these later with a traceback; refuse them up front with the fixed message."""
+    from llm_eval_kit.config import base_url_problem
+    for url in ("http://local\thost/v1", "http://evil.example\n@localhost/v1", " https://ok.example/v1",
+                "https://ok.example/v1\r", "https://ok.\x7fexample/v1"):
+        problem = base_url_problem(url, owner="judge")
+        assert problem and problem.startswith("judge: base_url must"), url
+        assert url.strip() not in problem and "example" not in problem  # never repeats the URL
+    assert base_url_problem("https://ok.example/v1", owner="judge") is None

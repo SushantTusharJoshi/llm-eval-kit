@@ -156,6 +156,8 @@ def base_url_problem(url: object, owner: str = "embedder") -> str | None:
     problem = f"{owner}: base_url must be an https URL, or http only for localhost or 127.0.0.1"
     if not isinstance(url, str):
         return problem
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in url):
+        return problem  # spaces, tabs, newlines or control characters: never a URL to send a key to
     try:
         parts = urlsplit(url)
         host = parts.hostname
