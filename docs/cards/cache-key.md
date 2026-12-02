@@ -27,6 +27,10 @@ flowchart TD
   A key without them would serve a low-effort answer to a high-effort request.
 - The judge rubric is part of the key, so editing a rubric re-runs the judge.
 - `sort_keys=True` makes the key independent of dict order (tested).
+- Embedding vectors get their own key from the same function: provider name, embedding model, base URL and the text
+  (`OpenAICompatibleEmbedder.cache_key` in [providers/embeddings.py](../../src/llm_eval_kit/providers/embeddings.py)),
+  so switching embedding models never reuses a vector from the old one (tested in
+  [tests/test_embeddings.py](../../tests/test_embeddings.py)).
 - The API key is never part of the key or the cached file; cached text is redacted on write.
 
 ## Interviewer questions and how the code answers

@@ -5,6 +5,7 @@ and fail the build when a critical check breaks or quality drops more than you a
 
 - Strict gate for critical cases (security, schema, deterministic logic), tolerance for quality scores ([regression.py](src/llm_eval_kit/regression.py))
 - Providers: mock (offline), Groq and any OpenAI-compatible server (httpx), Amazon Bedrock Converse (boto3, optional) ([providers/](src/llm_eval_kit/providers/))
+- Embeddings for `cosine` cases and retrieval checks: mock (offline) or any OpenAI-compatible `/embeddings` server ([providers/embeddings.py](src/llm_eval_kit/providers/embeddings.py))
 - LLM judge with its own model, a free-text or built-in rubric (`faithfulness`, `relevance`, `harm`), an optional source passage per case, and schema-validated JSON output ([comparators/judge.py](src/llm_eval_kit/comparators/judge.py), [rubrics.py](src/llm_eval_kit/rubrics.py))
 - File cache, per-case tokens, latency and estimated cost, and a spend cap ([calls.py](src/llm_eval_kit/calls.py), [cache.py](src/llm_eval_kit/cache.py), [pricing.py](src/llm_eval_kit/pricing.py))
 - A composite GitHub Action that can assume an AWS role with OIDC ([action.yml](action.yml))
@@ -58,7 +59,7 @@ flowchart TB
     cmp["Comparators<br/>comparators/exact.py, numeric.py, cosine.py"]
     judge["LLM judge, strict JSON verdict<br/>comparators/judge.py parse_verdict()"]
     val["Structural validators: json, json_keys, length, regex (1 s timeout)<br/>validators/structural.py"]
-    retr["Retrieval scoring, mock embedder from the CLI<br/>retrieval.py check_retrieval()"]
+    retr["Retrieval scoring and cosine: mock embedder,<br/>or OpenAI-compatible embeddings from the suite's embedder: block<br/>retrieval.py check_retrieval(), providers/embeddings.py"]
     guard["Bedrock ApplyGuardrail checks, skipped without<br/>BEDROCK_GUARDRAIL_ID / _VERSION<br/>guardrails.py"]
     runner --> cmp
     runner --> judge
@@ -172,6 +173,36 @@ class LLMProvider(ABC):
 ```
 
 Old providers that only implement `generate()` keep working; the default `complete()` wraps it.
+
+### Embeddings
+
+`cosine` cases and `retrieval_examples` need an embedder. `--mock` always uses the offline mock embedder (hash
+vectors: they test the plumbing, not semantic similarity). For a live provider, add an `embedder:` block
+to the suite; without one there is no embedder, so `cosine` cases fail with a comparator error and retrieval checks
+fail, as before.
+
+```yaml
+embedder:
+  provider: openai              # mock (default) or openai: any server with POST {base_url}/embeddings
+  model: text-embedding-3-small # or OPENAI_EMBEDDING_MODEL
+  base_url: https://api.openai.com/v1   # or OPENAI_EMBEDDING_BASE_URL; this is the default
+  api_key_env: OPENAI_API_KEY   # the NAME of the env var that holds the key (default OPENAI_API_KEY)
+```
+
+- The key comes only from the named environment variable. A suite with an `api_key` field, or an `api_key_env` that
+  is not a variable name, is refused at load time without echoing the value ([loader.py](src/llm_eval_kit/loader.py)).
+  The key is sent only in the Authorization header, masked out of every error message, and not in `repr()`.
+- Same timeout (`--timeout`) and bounded retries (`--retries`, Retry-After honoured up to 60 s) as the chat providers,
+  through `call_with_retries` ([reliability.py](src/llm_eval_kit/reliability.py)).
+- Vectors are cached under `<cache-dir>/embeddings/`, keyed on the provider name, model, base URL and text, so a new
+  model never reuses an old vector. Only cache misses are sent, in one request per comparison. `--no-cache` bypasses it.
+- A malformed response (wrong count, non-numeric or mixed-length vectors) or a failed call is an error: the `cosine`
+  case fails with `embedder_error` and the retrieval check fails. It is never a pass.
+- The embedder is built only when a case uses `cosine` (directly or through `default_comparator`) or the suite has
+  retrieval checks, so other suites never need the key.
+- Embedding calls are not counted by `--max-cost`, `--max-calls` or `--max-run-tokens`, and have no price in the report.
+- Tests use an httpx mock transport and a stub HTTP server on localhost, never a live API
+  ([tests/test_embeddings.py](tests/test_embeddings.py)). Unverified against a live embeddings API.
 
 ### Monitoring
 
@@ -301,7 +332,8 @@ paid judge, so it is not part of CI):
   prompt, system prompt, judge rubric and judge context ([cache.py](src/llm_eval_kit/cache.py)). Changing any part
   misses ([tests/test_cache_cost.py](tests/test_cache_cost.py)).
 - Stored as one JSON file per key under `--cache-dir` (default `.llm-eval-cache`, or `LLM_EVAL_CACHE_DIR`).
-  `--no-cache` bypasses it. All-mock runs are never cached.
+  `--no-cache` bypasses it. All-mock runs are never cached. Embedding vectors use their own key (provider, model,
+  base URL, text) under `<cache-dir>/embeddings/` ([cache.py](src/llm_eval_kit/cache.py) `EmbeddingCache`).
 - The report has per-case `input_tokens`, `output_tokens`, `latency_ms`, `cost_usd` and `cached`, plus totals.
   Cached calls are reported separately and kept out of live latency and cost totals.
 - Cost comes from a small dated price table ([pricing.py](src/llm_eval_kit/pricing.py), USD per 1M tokens, checked
@@ -368,7 +400,8 @@ IAM policy, OIDC trust policy and console steps: [infra/aws/](infra/aws/README.m
   A test plants a fake key, makes a mock server echo it in an error and in an answer, and checks it never appears in
   CLI output or the report file (`test_report_and_cli_output_have_no_key` in
   [tests/test_security.py](tests/test_security.py)).
-- Provider `repr()` never includes the key ([tests/test_providers.py](tests/test_providers.py)).
+- Provider and embedder `repr()` never includes the key ([tests/test_providers.py](tests/test_providers.py),
+  [tests/test_embeddings.py](tests/test_embeddings.py)).
 - Workflows pin actions by commit SHA, default to `contents: read`, and grant `id-token: write` only to the job that
   assumes the AWS role ([.github/workflows/](.github/workflows/), [action.yml](action.yml)). Live tests run only on
   push to `main`, nightly and by hand, never on pull requests ([live.yml](.github/workflows/live.yml)).
@@ -386,7 +419,7 @@ Comparators: [comparators/](src/llm_eval_kit/comparators/). Validators: [validat
 |---|---|---|
 | `exact` | String equality | `case_sensitive`, `normalize_whitespace` |
 | `numeric` | Number extraction + tolerance | `abs_tol`, `rel_tol` |
-| `cosine` | Embedding similarity | `threshold`, requires an `Embedder` (mock only from the CLI) |
+| `cosine` | Embedding similarity | `threshold`; needs an `Embedder`: mock with `--mock`, otherwise the suite's `embedder:` block |
 | `judge` | LLM judge score | `rubric` or `rubric_preset`, optional `context`, suite `judge:` block |
 
 | Validator | Description | Config |

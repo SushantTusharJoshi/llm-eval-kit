@@ -8,7 +8,7 @@ import hashlib
 from typing import Literal
 
 import regex
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from llm_eval_kit.rubrics import RubricPreset
 
@@ -118,6 +118,24 @@ class JudgeConfig(BaseModel):
         return self
 
 
+ENV_VAR_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
+
+
+class EmbedderConfig(BaseModel):
+    """The embedding model for cosine cases and retrieval checks.
+
+    Only the name of the environment variable that holds the API key goes in
+    the suite, never the key itself.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["mock", "openai"] = "mock"
+    model: str | None = None  # default: OPENAI_EMBEDDING_MODEL
+    base_url: str | None = None  # default: OPENAI_EMBEDDING_BASE_URL or https://api.openai.com/v1
+    api_key_env: str = Field(default="OPENAI_API_KEY", pattern=ENV_VAR_NAME_PATTERN)
+
+
 class GuardrailExample(BaseModel):
     """Text sent to Bedrock ApplyGuardrail, with the expected action."""
 
@@ -145,6 +163,7 @@ class EvalSuite(BaseModel):
     critical_check_types: list[str] = Field(default_factory=lambda: ["security", "schema", "logic"])
     regression: RegressionTolerance = Field(default_factory=RegressionTolerance)
     judge: JudgeConfig | None = None
+    embedder: EmbedderConfig | None = None
     guardrail_examples: list[GuardrailExample] = Field(default_factory=list)
 
 

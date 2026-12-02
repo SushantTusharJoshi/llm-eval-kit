@@ -102,6 +102,11 @@ def run_suite(
             res.actual = actual
             results.append(res)
             continue
+        except ProviderError as e:  # the embedding call for a cosine case failed
+            res = _error_result(example, suite, f"Embedder error: {redact(str(e))}", "embedder_error")
+            res.actual = actual
+            results.append(res)
+            continue
 
         val_results = []
         all_validators_passed = True
@@ -152,12 +157,24 @@ def run_suite(
             )
             continue
 
-        ret_result = check_retrieval(
-            ret_example.query,
-            ret_example.context_chunks,
-            embedder,
-            ret_example.threshold,
-        )
+        try:
+            ret_result = check_retrieval(
+                ret_example.query,
+                ret_example.context_chunks,
+                embedder,
+                ret_example.threshold,
+            )
+        except ProviderError as e:  # an embedder error fails the check, never passes it
+            retrieval_results.append(
+                RetrievalExampleResult(
+                    query=ret_example.query,
+                    passed=False,
+                    avg_score=0.0,
+                    chunk_scores=[],
+                    detail=f"Embedder error: {redact(str(e))}",
+                )
+            )
+            continue
         retrieval_results.append(
             RetrievalExampleResult(
                 query=ret_example.query,

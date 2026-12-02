@@ -1,6 +1,13 @@
 name: rag-confidence
 description: Check retrieval confidence for RAG pipeline context chunks
 
+# --mock scores these with the offline mock embedder. With a live provider, real
+# embeddings come from this block (the key is read from OPENAI_API_KEY):
+# embedder:
+#   provider: openai
+#   model: text-embedding-3-small
+#   api_key_env: OPENAI_API_KEY
+
 retrieval_examples:
   - query: "How do I reset my password?"
     context_chunks:
