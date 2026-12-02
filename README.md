@@ -85,7 +85,7 @@ flowchart TB
   subgraph ci["CI and automation: .github/workflows/"]
     direction TB
     action["Composite action: setup-python, optional OIDC role,<br/>pip install the kit, run the CLI<br/>action.yml"]
-    ciyml["ci.yml, push to main and pull requests<br/>test: ruff + pytest with coverage on Python 3.10, 3.11, 3.12<br/>action-smoke: runs action.yml from the checkout, mock provider,<br/>examples/regression_suite.yaml + baseline"]
+    ciyml["ci.yml, push to main and pull requests<br/>test: ruff + pytest with coverage, floor 90%, on Python 3.10, 3.11, 3.12<br/>action-smoke: runs action.yml from the checkout, mock provider,<br/>examples/regression_suite.yaml + baseline"]
     live["live.yml, push to main, nightly 06:30 UTC and manual<br/>groq: pytest -m live -k groq plus the drift suite, secrets.GROQ_API_KEY<br/>bedrock: only if vars.AWS_ROLE_ARN is set, OIDC role<br/>drift-report: opens or comments on one drift issue"]
     grd["guardrails.yml, nightly and manual<br/>only if vars.AWS_ROLE_ARN and vars.BEDROCK_GUARDRAIL_ID are set<br/>examples/guardrail_suite.yaml"]
     ciyml --> action
@@ -434,6 +434,7 @@ Development:
 ```bash
 pip install -e ".[dev,bedrock]"
 pytest                    # live tests are deselected by default
+pytest --cov=llm_eval_kit --cov-fail-under=90   # what CI runs: fails if total coverage drops under 90%
 pytest -m live            # real API calls; needs GROQ_API_KEY or AWS credentials
 ruff check src/ tests/
 ```
