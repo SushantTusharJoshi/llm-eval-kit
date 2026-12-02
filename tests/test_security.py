@@ -9,9 +9,10 @@ import yaml
 from pydantic import ValidationError
 
 from llm_eval_kit import cli
-from llm_eval_kit.config import EvalSuite, GoldenExample, ValidatorConfig
+from llm_eval_kit.config import EvalSuite, GoldenExample, JudgeConfig, ValidatorConfig
 from llm_eval_kit.loader import load_suite
-from llm_eval_kit.providers.openai_compat import groq_provider
+from llm_eval_kit.providers.factory import build_provider
+from llm_eval_kit.providers.openai_compat import OpenAICompatibleProvider, groq_provider
 from llm_eval_kit.runner import run_suite
 from llm_eval_kit.security import redact, redact_obj, secret_values
 from llm_eval_kit.validators.structural import MAX_REGEX_INPUT_CHARS, REGEX_TIMEOUT_S, validate_regex
@@ -78,6 +79,86 @@ class TestPlantedKeyNeverWritten:
         report = run_suite(EvalSuite(examples=[GoldenExample(input="q", expected="x")]), p)
         assert PLANTED not in report.to_json()
         assert PLANTED not in report.summary()
+
+
+BAD_BASE_URLS = [
+    "http://evil.example/v1", "http://10.0.0.5:8000/v1", "http://127.1:18765/v1", "http://192.0.2.1/v1",
+    "ftp://host/v1", "file:///etc/passwd", "https:///v1", "http://localhost.evil.example/v1",
+]
+GOOD_BASE_URLS = ["https://api.openai.com/v1", "http://localhost:8080/v1", "http://127.0.0.1:9000/v1"]
+
+
+class TestBaseUrlFence:
+    """The chat key goes as a Bearer token to base_url, so it gets the embedder's https-or-localhost rule."""
+
+    @pytest.fixture(autouse=True)
+    def _keys(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", PLANTED)
+        monkeypatch.setenv("GROQ_API_KEY", PLANTED)
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+        monkeypatch.delenv("GROQ_BASE_URL", raising=False)
+
+    @pytest.mark.parametrize("url", BAD_BASE_URLS)
+    def test_judge_base_url_in_suite_refused_at_load(self, tmp_path, url):
+        path = tmp_path / "s.yaml"
+        path.write_text(yaml.dump({
+            "judge": {"provider": "openai", "model": "jm", "base_url": url, "rubric": "score it"},
+            "examples": [{"input": "q", "expected": "a", "comparator": "judge"}],
+        }))
+        with pytest.raises(ValueError, match="judge: base_url must") as err:
+            load_suite(path)
+        assert url not in str(err.value)  # fixed message, the suite value is not repeated
+        with pytest.raises(ValueError):
+            JudgeConfig(provider="openai", base_url=url)
+
+    @pytest.mark.parametrize("url", BAD_BASE_URLS)
+    def test_provider_base_url_refused_from_every_source(self, monkeypatch, url):
+        with pytest.raises(ValueError, match="base_url must"):
+            OpenAICompatibleProvider("m", base_url=url)
+        with pytest.raises(ValueError, match="base_url must"):  # CLI --base-url and judge base_url
+            build_provider("openai", model="m", base_url=url)
+        monkeypatch.setenv("OPENAI_BASE_URL", url)
+        with pytest.raises(ValueError, match="base_url must"):
+            build_provider("openai", model="m")
+        monkeypatch.setenv("GROQ_BASE_URL", url)
+        with pytest.raises(ValueError, match="base_url must"):
+            groq_provider()
+
+    @pytest.mark.parametrize("url", GOOD_BASE_URLS)
+    def test_https_or_local_base_url_accepted(self, url):
+        assert JudgeConfig(provider="openai", base_url=url).base_url == url
+        assert build_provider("openai", model="m", base_url=url).base_url == url.rstrip("/")
+
+    def test_cli_judge_block_with_http_host_exits_1_before_any_call(self, tmp_path, monkeypatch, capsys):
+        built = []
+        monkeypatch.setattr(cli, "build_provider", lambda *a, **k: built.append(a) or StubProvider())
+        path = tmp_path / "s.yaml"
+        path.write_text(yaml.dump({
+            "judge": {"provider": "openai", "model": "jm", "base_url": "http://127.1:18765/v1", "rubric": "r"},
+            "examples": [{"input": "q", "expected": "a", "comparator": "judge"}],
+        }))
+        assert cli.main([str(path), "--provider", "groq", "--no-cache"]) == 1
+        err = capsys.readouterr().err
+        assert err.startswith("Error: judge: base_url must")
+        assert built == []  # refused at load, so no provider was built and no request was sent
+
+    def test_cli_base_url_flag_with_http_host_exits_1(self, tmp_path, monkeypatch, capsys):
+        sent = []
+        real_client = httpx.Client
+
+        def offline_client(*args, **kwargs):  # never touch the network, even before the fix
+            kwargs["transport"] = httpx.MockTransport(lambda r: sent.append(r) or httpx.Response(500))
+            return real_client(*args, **kwargs)
+
+        monkeypatch.setattr("llm_eval_kit.providers.openai_compat.httpx.Client", offline_client)
+        path = tmp_path / "s.yaml"
+        path.write_text(yaml.dump({"examples": [{"input": "q", "expected": "a"}]}))
+        code = cli.main([str(path), "--provider", "openai", "--model", "m", "--base-url", "http://192.0.2.1/v1",
+                         "--no-cache", "--retries", "0"])
+        assert code == 1
+        err = capsys.readouterr().err
+        assert "base_url must be an https URL" in err and "192.0.2.1" not in err
+        assert sent == []
 
 
 class TestSafeYaml:

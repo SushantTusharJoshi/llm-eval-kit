@@ -127,7 +127,7 @@ print(report.to_json())  # redacted JSON report
 | Provider | Flag | Settings |
 |---|---|---|
 | Groq | `--provider groq` | key `GROQ_API_KEY`; base URL `https://api.groq.com/openai/v1`; model `GROQ_MODEL` or `openai/gpt-oss-120b`; `reasoning_effort: low` is sent only for gpt-oss models |
-| OpenAI-compatible | `--provider openai` | key `OPENAI_API_KEY`; `--base-url` or `OPENAI_BASE_URL`; `--model` or `OPENAI_MODEL` |
+| OpenAI-compatible | `--provider openai` | key `OPENAI_API_KEY`; `--base-url` or `OPENAI_BASE_URL` (https, or http only for `localhost` or `127.0.0.1`); `--model` or `OPENAI_MODEL` |
 | Bedrock Converse | `--provider bedrock` | `pip install ".[bedrock]"`; `--model` or `BEDROCK_MODEL_ID`; `--region` or `AWS_REGION`; normal AWS credentials |
 
 Code: [providers/openai_compat.py](src/llm_eval_kit/providers/openai_compat.py),
@@ -310,6 +310,10 @@ examples:
   make the case an error (`judge_malformed`), which fails it
   ([comparators/judge.py](src/llm_eval_kit/comparators/judge.py), [tests/test_judge.py](tests/test_judge.py)).
 - The candidate output is wrapped in `<candidate>` tags and the judge is told it is data, not instructions.
+- The judge key goes to the judge's `base_url` as a Bearer token, so a suite decides where the key is sent. The
+  `judge:` block's `base_url` gets the embedder's rule: `https`, or plain `http` only for `localhost` or
+  `127.0.0.1`. Anything else is refused at load time with a fixed message that does not repeat the URL
+  ([config.py](src/llm_eval_kit/config.py), [loader.py](src/llm_eval_kit/loader.py)).
 - The report warns when the judge is the same model as the model under test ([runner.py](src/llm_eval_kit/runner.py),
   [tests/test_judge.py](tests/test_judge.py)).
 - Judge calls share the cache (the rubric and the context are part of the key) and the run limits ([calls.py](src/llm_eval_kit/calls.py)).
@@ -412,6 +416,12 @@ IAM policy, OIDC trust policy and console steps: [infra/aws/](infra/aws/README.m
   A test plants a fake key, makes a mock server echo it in an error and in an answer, and checks it never appears in
   CLI output or the report file (`test_report_and_cli_output_have_no_key` in
   [tests/test_security.py](tests/test_security.py)).
+- Every base URL that receives a key follows one rule: `https`, or plain `http` only for `localhost` or `127.0.0.1`.
+  That covers the suite's `embedder:` and `judge:` blocks and also `--base-url`, `OPENAI_BASE_URL`,
+  `GROQ_BASE_URL` and `OPENAI_EMBEDDING_BASE_URL`, which the person running the kit sets
+  ([providers/openai_compat.py](src/llm_eval_kit/providers/openai_compat.py), `TestBaseUrlFence` in
+  [tests/test_security.py](tests/test_security.py)). For a model server on another machine without TLS, reach it
+  through a tunnel or port forward on `localhost`.
 - Provider and embedder `repr()` never includes the key ([tests/test_providers.py](tests/test_providers.py),
   [tests/test_embeddings.py](tests/test_embeddings.py)).
 - Workflows pin actions by commit SHA, default to `contents: read`, and grant `id-token: write` only to the job that

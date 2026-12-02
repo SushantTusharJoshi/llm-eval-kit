@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from llm_eval_kit.config import base_url_problem
 from llm_eval_kit.providers.base import Completion, LLMProvider, ProviderError
 from llm_eval_kit.reliability import call_with_retries
 from llm_eval_kit.security import redact
@@ -57,6 +58,11 @@ class OpenAICompatibleProvider(LLMProvider):
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ):
+        # The key is sent as a Bearer token to base_url, wherever the URL came from
+        # (--base-url, OPENAI_BASE_URL, GROQ_BASE_URL or a judge block), so it is checked first.
+        problem = base_url_problem(base_url, name)
+        if problem:
+            raise ValueError(problem)
         key = api_key or os.environ.get(api_key_env)
         if not key:
             raise ValueError(f"{name}: no API key; set the {api_key_env} environment variable")
