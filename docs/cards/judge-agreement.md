@@ -41,6 +41,7 @@ flowchart TD
 | Why kappa and not just accuracy? | If 90% of rows pass, a judge that always says pass gets 90% agreement and kappa 0. |
 | How many labels? | 20 is a smoke check; widen it before trusting small differences. |
 | How to run it? | `python -m llm_eval_kit.agreement examples/judge_agreement/labels.csv --judge-provider groq` |
+| What about the built-in rubrics? | Not measured yet. Add `rubric_preset` and `context` columns to a new sheet and run the same command (README, LLM judge). |
 
 ## Twists
 

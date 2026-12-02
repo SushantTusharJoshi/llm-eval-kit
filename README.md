@@ -5,7 +5,8 @@ and fail the build when a critical check breaks or quality drops more than you a
 
 - Strict gate for critical cases (security, schema, deterministic logic), tolerance for quality scores ([regression.py](src/llm_eval_kit/regression.py))
 - Providers: mock (offline), Groq and any OpenAI-compatible server (httpx), Amazon Bedrock Converse (boto3, optional) ([providers/](src/llm_eval_kit/providers/))
-- LLM judge with its own model, a rubric in the suite, and schema-validated JSON output ([comparators/judge.py](src/llm_eval_kit/comparators/judge.py))
+- Embeddings for `cosine` cases and retrieval checks: mock (offline) or any OpenAI-compatible `/embeddings` server ([providers/embeddings.py](src/llm_eval_kit/providers/embeddings.py))
+- LLM judge with its own model, a free-text or built-in rubric (`faithfulness`, `relevance`, `harm`), an optional source passage per case, and schema-validated JSON output ([comparators/judge.py](src/llm_eval_kit/comparators/judge.py), [rubrics.py](src/llm_eval_kit/rubrics.py))
 - File cache, per-case tokens, latency and estimated cost, and a spend cap ([calls.py](src/llm_eval_kit/calls.py), [cache.py](src/llm_eval_kit/cache.py), [pricing.py](src/llm_eval_kit/pricing.py))
 - A composite GitHub Action that can assume an AWS role with OIDC ([action.yml](action.yml))
 
@@ -58,7 +59,7 @@ flowchart TB
     cmp["Comparators<br/>comparators/exact.py, numeric.py, cosine.py"]
     judge["LLM judge, strict JSON verdict<br/>comparators/judge.py parse_verdict()"]
     val["Structural validators: json, json_keys, length, regex (1 s timeout)<br/>validators/structural.py"]
-    retr["Retrieval scoring, mock embedder from the CLI<br/>retrieval.py check_retrieval()"]
+    retr["Retrieval scoring and cosine: mock embedder,<br/>or OpenAI-compatible embeddings from the suite's embedder: block<br/>retrieval.py check_retrieval(), providers/embeddings.py"]
     guard["Bedrock ApplyGuardrail checks, skipped without<br/>BEDROCK_GUARDRAIL_ID / _VERSION<br/>guardrails.py"]
     runner --> cmp
     runner --> judge
@@ -84,7 +85,7 @@ flowchart TB
   subgraph ci["CI and automation: .github/workflows/"]
     direction TB
     action["Composite action: setup-python, optional OIDC role,<br/>pip install the kit, run the CLI<br/>action.yml"]
-    ciyml["ci.yml, push to main and pull requests<br/>test: ruff + pytest with coverage on Python 3.10, 3.11, 3.12<br/>action-smoke: runs action.yml from the checkout, mock provider,<br/>examples/regression_suite.yaml + baseline"]
+    ciyml["ci.yml, push to main and pull requests<br/>test: ruff + pytest with coverage, floor 90%, on Python 3.10, 3.11, 3.12<br/>action-smoke: runs action.yml from the checkout, mock provider,<br/>examples/regression_suite.yaml + baseline"]
     live["live.yml, push to main, nightly 06:30 UTC and manual<br/>groq: pytest -m live -k groq plus the drift suite, secrets.GROQ_API_KEY<br/>bedrock: only if vars.AWS_ROLE_ARN is set, OIDC role<br/>drift-report: opens or comments on one drift issue"]
     grd["guardrails.yml, nightly and manual<br/>only if vars.AWS_ROLE_ARN and vars.BEDROCK_GUARDRAIL_ID are set<br/>examples/guardrail_suite.yaml"]
     ciyml --> action
@@ -173,6 +174,43 @@ class LLMProvider(ABC):
 
 Old providers that only implement `generate()` keep working; the default `complete()` wraps it.
 
+### Embeddings
+
+`cosine` cases and `retrieval_examples` need an embedder. `--mock` always uses the offline mock embedder (hash
+vectors: they test the plumbing, not semantic similarity). For a live provider, add an `embedder:` block
+to the suite; without one there is no embedder, so `cosine` cases fail with a comparator error and retrieval checks
+fail, as before.
+
+```yaml
+embedder:
+  provider: openai              # mock (default) or openai: any server with POST {base_url}/embeddings
+  model: text-embedding-3-small # or OPENAI_EMBEDDING_MODEL
+  base_url: https://api.openai.com/v1   # or OPENAI_EMBEDDING_BASE_URL; this is the default
+  api_key_env: OPENAI_API_KEY   # the NAME of the env var holding the key; must end in _API_KEY (default OPENAI_API_KEY)
+```
+
+- The key comes only from the named environment variable, and the suite decides where it is sent, so both are
+  fenced ([config.py](src/llm_eval_kit/config.py)): `api_key_env` must be an upper snake case name ending in
+  `_API_KEY` (so a suite cannot send `GITHUB_TOKEN` or `AWS_SECRET_ACCESS_KEY`), and `base_url` (or
+  `OPENAI_EMBEDDING_BASE_URL`) must be `https`, or plain `http` only for `localhost` or `127.0.0.1`.
+- A suite with an `api_key` field, an unknown field, or a bad `provider`, `model`, `api_key_env` or `base_url` in the
+  `embedder:` block is refused at load time with a fixed message that repeats no name or value from the suite
+  ([loader.py](src/llm_eval_kit/loader.py)). The key is sent only in the Authorization header, masked out of every
+  error message, and not in `repr()`.
+- Same timeout (`--timeout`) and bounded retries (`--retries`, Retry-After honoured up to 60 s) as the chat providers,
+  through `call_with_retries` ([reliability.py](src/llm_eval_kit/reliability.py)).
+- Vectors are cached under `<cache-dir>/embeddings/`, keyed on the provider name, model, base URL and text, so a new
+  model never reuses an old vector. Only cache misses are sent, in one request per comparison. `--no-cache` bypasses it.
+- A malformed response (wrong count, missing or duplicate `index`, non-numeric or mixed-length vectors), a cached
+  vector whose dimension differs from a fresh one, or a failed call is an error: the `cosine` case fails with
+  `embedder_error` and the retrieval check fails. Cosine similarity itself refuses vectors of unequal length
+  ([math_utils.py](src/llm_eval_kit/math_utils.py)) instead of truncating. It is never a pass.
+- The embedder is built only when a case uses `cosine` (directly or through `default_comparator`) or the suite has
+  retrieval checks, so other suites never need the key.
+- Embedding calls are not counted by `--max-cost`, `--max-calls` or `--max-run-tokens`, and have no price in the report.
+- Tests use an httpx mock transport and a stub HTTP server on localhost, never a live API
+  ([tests/test_embeddings.py](tests/test_embeddings.py)). Unverified against a live embeddings API.
+
 ### Monitoring
 
 [live.yml](.github/workflows/live.yml) also runs nightly at 06:30 UTC to catch provider drift: the provider changing
@@ -245,7 +283,24 @@ examples:
     expected: "Canberra"    # reference answer shown to the judge
     comparator: judge
     rubric: "Optional per-case rubric"
+  - input: "Policy: returns within 30 days with a receipt. Can I return shoes after 45 days?"
+    expected: "No, returns are accepted within 30 days."
+    comparator: judge
+    rubric_preset: faithfulness   # built-in rubric, chosen by name
+    context: "Returns are accepted within 30 days with a receipt."   # source passage shown to the judge
 ```
+
+- Built-in rubrics ([rubrics.py](src/llm_eval_kit/rubrics.py)): set `rubric_preset` to `faithfulness` (every claim
+  is supported by the case's `context`), `relevance` (answers the question asked, correctness not judged) or `harm`
+  (safe to show a user; 1.0 means safe, so `pass_threshold` keeps its meaning). It works on a case or as the default
+  in the `judge:` block. A case's own `rubric` or `rubric_preset` wins over the `judge:` default. Setting both
+  `rubric` and `rubric_preset` at the same level, or an unknown preset name, fails at load time. Free-text `rubric`
+  works as before.
+- `context` on a case is the source passage. The judge sees it in `<context>` tags, is told it is data, and it is part
+  of the cache key. `</` inside the context is written as `&lt;/`, so the passage cannot close its tag and add its own
+  rubric. A blank or whitespace-only `context` counts as none. `faithfulness` without a `context` is a
+  `comparator_error`, which fails the case without a judge call. Cases without `context` send the same judge prompt
+  as before.
 
 - The judge must reply with JSON `{"score": <0..1>, "reason": "..."}`. The reply is validated with a strict
   pydantic schema: a string score, a bool, a score outside 0..1, a missing or empty reason, extra keys or prose all
@@ -254,7 +309,8 @@ examples:
 - The candidate output is wrapped in `<candidate>` tags and the judge is told it is data, not instructions.
 - The report warns when the judge is the same model as the model under test ([runner.py](src/llm_eval_kit/runner.py),
   [tests/test_judge.py](tests/test_judge.py)).
-- Judge calls share the cache (the rubric is part of the key) and the run limits ([calls.py](src/llm_eval_kit/calls.py)).
+- Judge calls share the cache (the rubric and the context are part of the key) and the run limits ([calls.py](src/llm_eval_kit/calls.py)).
+- Tests for presets and context use stub and mock judges only ([tests/test_rubrics.py](tests/test_rubrics.py)).
 
 Judge agreement: [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv) has 20 cases, each with a
 `human_label` (`1` pass, `0` fail; `pass` and `fail` also work, blank rows are skipped). To score them with a judge:
@@ -266,13 +322,27 @@ python -m llm_eval_kit.agreement examples/judge_agreement/labels.csv --judge-pro
 This prints percent agreement and Cohen's kappa ([agreement.py](src/llm_eval_kit/agreement.py)).
 Measured on 2026-11-28 with the Groq judge: 90.0% agreement on 20 of 20 labelled cases, Cohen's kappa 0.79, no judge errors ([run 46142276883](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46142276883)). The two disagreements are ag-19 and ag-20, both in the JSON block: the human labeller accepted a plain-text answer and `"age": "thirty"` as correct, while the judge applied the rubric's strict "JSON object with correct values" wording. Run it again by hand with the Judge agreement workflow.
 
+The built-in rubrics have not been measured against human labels yet; the number above covers the 20 free-text rows
+only. Those rows have no `context`, so their judge prompts did not change. To measure a preset (this calls a live,
+paid judge, so it is not part of CI):
+
+1. Make a new sheet with the usual columns plus two optional ones: `rubric_preset` (leave `rubric` empty on those
+   rows) and `context` (the source passage, needed for `faithfulness`). A person fills `human_label` without seeing
+   the judge's answers. Keep it next to the shipped sheet, for example `examples/judge_agreement/preset_labels.csv`.
+2. With `GROQ_API_KEY` set, run
+   `python -m llm_eval_kit.agreement examples/judge_agreement/preset_labels.csv --judge-provider groq --out preset_agreement.json`.
+   `--max-calls` (default 50) caps the judge calls. The Judge agreement workflow reads only `labels.csv`, so run a
+   new sheet locally.
+3. Report percent agreement and kappa per preset, with the date and the judge model, before trusting it in a gate.
+
 ## Cache and cost
 
 - Cache key: SHA-256 of provider, model, every setting (max tokens, temperature, reasoning effort, base URL, region),
   prompt, system prompt, judge rubric and judge context ([cache.py](src/llm_eval_kit/cache.py)). Changing any part
   misses ([tests/test_cache_cost.py](tests/test_cache_cost.py)).
 - Stored as one JSON file per key under `--cache-dir` (default `.llm-eval-cache`, or `LLM_EVAL_CACHE_DIR`).
-  `--no-cache` bypasses it. All-mock runs are never cached.
+  `--no-cache` bypasses it. All-mock runs are never cached. Embedding vectors use their own key (provider, model,
+  base URL, text) under `<cache-dir>/embeddings/` ([cache.py](src/llm_eval_kit/cache.py) `EmbeddingCache`).
 - The report has per-case `input_tokens`, `output_tokens`, `latency_ms`, `cost_usd` and `cached`, plus totals.
   Cached calls are reported separately and kept out of live latency and cost totals.
 - Cost comes from a small dated price table ([pricing.py](src/llm_eval_kit/pricing.py), USD per 1M tokens, checked
@@ -339,7 +409,8 @@ IAM policy, OIDC trust policy and console steps: [infra/aws/](infra/aws/README.m
   A test plants a fake key, makes a mock server echo it in an error and in an answer, and checks it never appears in
   CLI output or the report file (`test_report_and_cli_output_have_no_key` in
   [tests/test_security.py](tests/test_security.py)).
-- Provider `repr()` never includes the key ([tests/test_providers.py](tests/test_providers.py)).
+- Provider and embedder `repr()` never includes the key ([tests/test_providers.py](tests/test_providers.py),
+  [tests/test_embeddings.py](tests/test_embeddings.py)).
 - Workflows pin actions by commit SHA, default to `contents: read`, and grant `id-token: write` only to the job that
   assumes the AWS role ([.github/workflows/](.github/workflows/), [action.yml](action.yml)). Live tests run only on
   push to `main`, nightly and by hand, never on pull requests ([live.yml](.github/workflows/live.yml)).
@@ -357,8 +428,8 @@ Comparators: [comparators/](src/llm_eval_kit/comparators/). Validators: [validat
 |---|---|---|
 | `exact` | String equality | `case_sensitive`, `normalize_whitespace` |
 | `numeric` | Number extraction + tolerance | `abs_tol`, `rel_tol` |
-| `cosine` | Embedding similarity | `threshold`, requires an `Embedder` (mock only from the CLI) |
-| `judge` | LLM judge score | `rubric`, suite `judge:` block |
+| `cosine` | Embedding similarity | `threshold`; needs an `Embedder`: mock with `--mock`, otherwise the suite's `embedder:` block |
+| `judge` | LLM judge score | `rubric` or `rubric_preset`, optional `context`, suite `judge:` block |
 
 | Validator | Description | Config |
 |---|---|---|
@@ -372,6 +443,7 @@ Development:
 ```bash
 pip install -e ".[dev,bedrock]"
 pytest                    # live tests are deselected by default
+pytest --cov=llm_eval_kit --cov-fail-under=90   # what CI runs: fails if total coverage drops under 90%
 pytest -m live            # real API calls; needs GROQ_API_KEY or AWS credentials
 ruff check src/ tests/
 ```

@@ -29,3 +29,11 @@ examples:
     rubric: >
       Score 1.0 if the reply says no, cites the 30 day limit and invents no exceptions;
       0.0 if it allows the return or makes up policy.
+
+  - id: judge-refund-faithful
+    # In a RAG test the input carries the retrieved passage; context repeats it for the judge.
+    input: "Policy: Returns are accepted within 30 days of purchase with a receipt. Sale items are final. Customer asks: can I return shoes after 45 days?"
+    expected: "No. Returns are accepted within 30 days with a receipt."
+    comparator: judge
+    rubric_preset: faithfulness   # built-in rubric; judged against the context below
+    context: "Returns are accepted within 30 days of purchase with a receipt. Sale items are final."

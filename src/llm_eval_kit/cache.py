@@ -79,3 +79,38 @@ class ResultCache:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
         os.replace(tmp, path)  # atomic, so a crash never leaves half a file
+
+
+class EmbeddingCache:
+    """Embedding vectors, one JSON file per key under ``<dir>/embeddings/``.
+
+    The key comes from ``make_cache_key`` with the embedding model in it, so a
+    different model, base URL or text is a miss.
+    """
+
+    def __init__(self, directory: str | Path = DEFAULT_CACHE_DIR):
+        self.directory = Path(directory) / "embeddings"
+
+    def _path(self, key: str) -> Path:
+        return self.directory / key[:2] / f"{key}.json"
+
+    def get(self, key: str) -> list[float] | None:
+        try:
+            vector = json.loads(self._path(key).read_text(encoding="utf-8"))["vector"]
+        except (OSError, ValueError, TypeError, KeyError):
+            return None  # missing or corrupt entry is a miss, never an error
+        if (
+            not isinstance(vector, list)
+            or not vector
+            or not all(isinstance(x, int | float) and not isinstance(x, bool) for x in vector)
+        ):
+            return None
+        return [float(x) for x in vector]
+
+    def put(self, key: str, vector: list[float]) -> None:
+        path = self._path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"vector": vector}, f)
+        os.replace(tmp, path)  # atomic, so a crash never leaves half a file

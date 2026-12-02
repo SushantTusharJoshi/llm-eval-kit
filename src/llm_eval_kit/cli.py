@@ -11,13 +11,14 @@ from dataclasses import asdict
 from pathlib import Path
 
 from llm_eval_kit import __version__
-from llm_eval_kit.cache import DEFAULT_CACHE_DIR, ResultCache
+from llm_eval_kit.cache import DEFAULT_CACHE_DIR, EmbeddingCache, ResultCache
 from llm_eval_kit.calls import ModelCaller, provider_region
 from llm_eval_kit.config import RegressionTolerance
 from llm_eval_kit.guardrails import guardrail_from_env
 from llm_eval_kit.loader import load_suite
 from llm_eval_kit.pricing import lookup_price
 from llm_eval_kit.providers.base import ProviderError
+from llm_eval_kit.providers.embeddings import build_embedder
 from llm_eval_kit.providers.factory import PROVIDER_NAMES, build_provider
 from llm_eval_kit.providers.mock import MockEmbedder
 from llm_eval_kit.regression import evaluate_regression, load_baseline, regression_summary, write_baseline
@@ -86,6 +87,15 @@ def build_parser() -> argparse.ArgumentParser:
     limits.add_argument("--timeout", type=float, default=60.0, help="Per-request timeout in seconds (default: 60)")
     limits.add_argument("--retries", type=int, default=4, help="Retries for throttles/timeouts/5xx; a Retry-After header is honoured up to 60 s (default: 4)")
     return parser
+
+
+def _needs_embedder(suite) -> bool:
+    """True when any case compares with cosine (after the suite default) or the suite has retrieval checks."""
+    cosine = any(
+        (e.comparator if "comparator" in e.model_fields_set else suite.default_comparator) == "cosine"
+        for e in suite.examples
+    )
+    return cosine or bool(suite.retrieval_examples)
 
 
 def _write_report(path: str, text: str) -> None:
@@ -159,7 +169,24 @@ def main(argv: list[str] | None = None) -> int:
     if suite.guardrail_examples and not args.no_guardrails:
         guardrail, guardrail_skip = guardrail_from_env(args.region)
 
-    embedder = MockEmbedder(dim=args.embed_dim) if provider_name == "mock" else None
+    # The embedder for cosine cases and retrieval checks. --mock always uses the mock
+    # embedder so it stays offline; live providers use the suite's embedder: block,
+    # and get no embedder without one.
+    embedder = None
+    if provider_name == "mock":
+        embedder = MockEmbedder(dim=args.embed_dim)
+        if suite.embedder is not None and suite.embedder.provider != "mock":
+            print("Note: the mock provider uses the mock embedder; the suite's embedder: block is ignored.",
+                  file=sys.stderr)
+    elif suite.embedder is not None and _needs_embedder(suite):
+        try:
+            embedder = build_embedder(
+                suite.embedder, mock_dim=args.embed_dim, timeout_s=args.timeout, retries=args.retries,
+                cache=None if args.no_cache else EmbeddingCache(args.cache_dir),
+            )
+        except ValueError as e:
+            print(f"Error: embedder: {redact(str(e))}", file=sys.stderr)
+            return 1
 
     # Mock calls are free and deterministic, so an all-mock run is never cached.
     all_mock = provider_name == "mock" and (judge_provider is None or judge_provider.name == "mock")

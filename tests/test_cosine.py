@@ -49,3 +49,11 @@ class TestCosineComparator:
         c = CosineComparator(embedder, threshold=0.0)
         result = c.compare("anything", "something else")
         assert result.passed
+
+
+class TestDimensionMismatch:
+    def test_unequal_lengths_raise(self):
+        import pytest
+
+        with pytest.raises(ValueError, match="dimension"):
+            _cosine_similarity([1.0, 0.0], [1.0, 0.0, 0.0])

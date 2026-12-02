@@ -4,8 +4,10 @@ import math
 
 
 def cosine_similarity(a: list[float], b: list[float]) -> float:
-    """Compute cosine similarity between two vectors."""
-    dot = sum(x * y for x, y in zip(a, b, strict=False))
+    """Compute cosine similarity between two vectors. Unequal lengths raise ValueError, never truncate."""
+    if len(a) != len(b):
+        raise ValueError(f"embedding dimension mismatch ({len(a)} vs {len(b)})")
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
     norm_a = math.sqrt(sum(x * x for x in a))
     norm_b = math.sqrt(sum(x * x for x in b))
     if norm_a == 0 or norm_b == 0:

@@ -37,7 +37,7 @@ flowchart TB
     cmp["Comparators<br/>comparators/exact.py, numeric.py, cosine.py"]
     judge["LLM judge, strict JSON verdict<br/>comparators/judge.py parse_verdict()"]
     val["Structural validators: json, json_keys, length, regex (1 s timeout)<br/>validators/structural.py"]
-    retr["Retrieval scoring, mock embedder from the CLI<br/>retrieval.py check_retrieval()"]
+    retr["Retrieval scoring and cosine: mock embedder,<br/>or OpenAI-compatible embeddings from the suite's embedder: block<br/>retrieval.py check_retrieval(), providers/embeddings.py"]
     guard["Bedrock ApplyGuardrail checks, skipped without<br/>BEDROCK_GUARDRAIL_ID / _VERSION<br/>guardrails.py"]
     runner --> cmp
     runner --> judge
@@ -63,7 +63,7 @@ flowchart TB
   subgraph ci["CI and automation: .github/workflows/"]
     direction TB
     action["Composite action: setup-python, optional OIDC role,<br/>pip install the kit, run the CLI<br/>action.yml"]
-    ciyml["ci.yml, push to main and pull requests<br/>test: ruff + pytest with coverage on Python 3.10, 3.11, 3.12<br/>action-smoke: runs action.yml from the checkout, mock provider,<br/>examples/regression_suite.yaml + baseline"]
+    ciyml["ci.yml, push to main and pull requests<br/>test: ruff + pytest with coverage, floor 90%, on Python 3.10, 3.11, 3.12<br/>action-smoke: runs action.yml from the checkout, mock provider,<br/>examples/regression_suite.yaml + baseline"]
     live["live.yml, push to main, nightly 06:30 UTC and manual<br/>groq: pytest -m live -k groq plus the drift suite, secrets.GROQ_API_KEY<br/>bedrock: only if vars.AWS_ROLE_ARN is set, OIDC role<br/>drift-report: opens or comments on one drift issue"]
     grd["guardrails.yml, nightly and manual<br/>only if vars.AWS_ROLE_ARN and vars.BEDROCK_GUARDRAIL_ID are set<br/>examples/guardrail_suite.yaml"]
     ciyml --> action
@@ -73,7 +73,8 @@ flowchart TB
 Notes, each checked against the code:
 
 - The runner and the judge both call models through `ModelCaller`, so cache hits, the spend cap and the usage totals treat them the same way ([calls.py](../src/llm_eval_kit/calls.py)). The budget is checked before each live call; cache hits do not touch it.
-- All-mock runs are never cached ([cli.py](../src/llm_eval_kit/cli.py)). The CLI passes an embedder only for the mock provider, so `cosine` cases and retrieval checks need `--provider mock` from the command line ([cli.py](../src/llm_eval_kit/cli.py), [comparators/__init__.py](../src/llm_eval_kit/comparators/__init__.py)).
+- All-mock runs are never cached ([cli.py](../src/llm_eval_kit/cli.py)). The CLI always passes the mock embedder for the mock provider. For a live provider it builds the embedder from the suite's `embedder:` block (mock or OpenAI-compatible embeddings), and only when a case uses `cosine` or the suite has retrieval checks; without the block there is no embedder, so those cases fail ([cli.py](../src/llm_eval_kit/cli.py), [providers/embeddings.py](../src/llm_eval_kit/providers/embeddings.py), [comparators/__init__.py](../src/llm_eval_kit/comparators/__init__.py)).
+- The embeddings client uses `call_with_retries` and the same timeout as the chat providers. Embedding vectors are cached under `<cache-dir>/embeddings/` with the model in the key. Embedding calls are not counted by the run limits ([providers/embeddings.py](../src/llm_eval_kit/providers/embeddings.py), [cache.py](../src/llm_eval_kit/cache.py)).
 - The Bedrock provider relies on botocore's `standard` retry mode instead of `call_with_retries` ([providers/bedrock.py](../src/llm_eval_kit/providers/bedrock.py)).
 - `--update-baseline` writes the baseline only when no critical case fails ([cli.py](../src/llm_eval_kit/cli.py), [regression.py](../src/llm_eval_kit/regression.py)).
 - In the workflows, only the `bedrock` job in `live.yml` and the `guardrails` job get `id-token: write`, and only `drift-report` in `live.yml` gets `issues: write`; every workflow defaults to `contents: read`.

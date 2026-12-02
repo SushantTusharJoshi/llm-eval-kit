@@ -5,12 +5,22 @@ with clear error messages instead of crashing mid-eval.
 """
 
 import hashlib
+import re
 from typing import Literal
+from urllib.parse import urlsplit
 
 import regex
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from llm_eval_kit.rubrics import RubricPreset
 
 MAX_REGEX_PATTERN_LEN = 500
+
+
+def _check_one_rubric_source(rubric: str | None, rubric_preset: str | None) -> None:
+    """``rubric`` (free text) and ``rubric_preset`` (a built-in name) are alternatives, never both."""
+    if rubric and rubric_preset:
+        raise ValueError("set either rubric or rubric_preset, not both")
 
 
 class ValidatorConfig(BaseModel):
@@ -55,8 +65,17 @@ class GoldenExample(BaseModel):
     # Set it directly, or set check_type to one of the suite's critical_check_types.
     critical: bool | None = None
     check_type: str | None = None
-    # LLM judge (comparator: judge): the rubric the judge scores against.
+    # LLM judge (comparator: judge): the rubric the judge scores against, as free
+    # text or as a built-in preset name (faithfulness, relevance, harm).
     rubric: str | None = None
+    rubric_preset: RubricPreset | None = None
+    # Source passage shown to the judge in <context> tags; faithfulness is judged against it.
+    context: str | None = None
+
+    @model_validator(mode="after")
+    def _one_rubric_source(self):
+        _check_one_rubric_source(self.rubric, self.rubric_preset)
+        return self
 
 
 def example_id(example: GoldenExample) -> str:
@@ -93,6 +112,70 @@ class JudgeConfig(BaseModel):
     max_tokens: int = Field(default=1024, gt=0)
     pass_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
     rubric: str | None = None  # default rubric when a case has none
+    rubric_preset: RubricPreset | None = None  # or a built-in preset as the default
+
+    @model_validator(mode="after")
+    def _one_rubric_source(self):
+        _check_one_rubric_source(self.rubric, self.rubric_preset)
+        return self
+
+
+# The embedder sends the named env var as a Bearer token to base_url, so both are
+# fenced: only an upper snake case name ending in _API_KEY (never GITHUB_TOKEN or
+# AWS_SECRET_ACCESS_KEY), and only https, or plain http to this machine.
+API_KEY_ENV_PATTERN = r"^[A-Z][A-Z0-9_]{0,59}_API_KEY$"
+EMBEDDER_FIELDS = ("provider", "model", "base_url", "api_key_env")
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
+
+
+def api_key_env_problem(name: object) -> str | None:
+    """Why ``name`` is not allowed as ``api_key_env``, or None. The message never repeats the name."""
+    if isinstance(name, str) and re.fullmatch(API_KEY_ENV_PATTERN, name):
+        return None
+    return (
+        "embedder: api_key_env must be the name of an environment variable in upper snake case ending in "
+        "_API_KEY (for example OPENAI_API_KEY), not the key itself"
+    )
+
+
+def base_url_problem(url: object) -> str | None:
+    """Why ``url`` is not allowed as an embedder base URL, or None. The message never repeats the URL."""
+    problem = "embedder: base_url must be an https URL, or http only for localhost or 127.0.0.1"
+    if not isinstance(url, str):
+        return problem
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return problem
+    if not host:
+        return problem
+    if parts.scheme == "https" or (parts.scheme == "http" and host in LOCAL_HOSTS):
+        return None
+    return problem
+
+
+class EmbedderConfig(BaseModel):
+    """The embedding model for cosine cases and retrieval checks.
+
+    Only the name of the environment variable that holds the API key goes in
+    the suite, never the key itself.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["mock", "openai"] = "mock"
+    model: str | None = None  # default: OPENAI_EMBEDDING_MODEL
+    base_url: str | None = None  # default: OPENAI_EMBEDDING_BASE_URL or https://api.openai.com/v1
+    api_key_env: str = Field(default="OPENAI_API_KEY", pattern=API_KEY_ENV_PATTERN)
+
+    @field_validator("base_url")
+    @classmethod
+    def _base_url_is_safe(cls, v: str | None) -> str | None:
+        problem = None if v is None else base_url_problem(v)
+        if problem:
+            raise ValueError(problem)
+        return v
 
 
 class GuardrailExample(BaseModel):
@@ -122,6 +205,7 @@ class EvalSuite(BaseModel):
     critical_check_types: list[str] = Field(default_factory=lambda: ["security", "schema", "logic"])
     regression: RegressionTolerance = Field(default_factory=RegressionTolerance)
     judge: JudgeConfig | None = None
+    embedder: EmbedderConfig | None = None
     guardrail_examples: list[GuardrailExample] = Field(default_factory=list)
 
 
