@@ -15,7 +15,7 @@ Status on `main`, with evidence:
 | What | Status | Evidence |
 |---|---|---|
 | Unit tests, lint, action smoke test (mock) | Pass | [CI run 46215858748](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46215858748), [ci.yml](.github/workflows/ci.yml) |
-| Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 46215858735](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46215858735), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
+| Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
 | Bedrock Converse provider | Unverified: stub-tested only; the AWS account cannot call Bedrock yet | [tests/test_providers.py](tests/test_providers.py) |
 | Bedrock Guardrails suite | Unverified: stub-tested only, same reason | [tests/test_agreement_guardrails.py](tests/test_agreement_guardrails.py), [guardrails.yml](.github/workflows/guardrails.yml) |
 | LLM judge agreement with people | Measured: 90% agreement, Cohen's kappa 0.79 on 20 hand-labelled cases (Groq judge, run 46142276883) | [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv), [agreement.yml](.github/workflows/agreement.yml) |
@@ -135,7 +135,7 @@ Code: [providers/openai_compat.py](src/llm_eval_kit/providers/openai_compat.py),
 API reported. Tests use an httpx mock transport, a fake Bedrock client and botocore's Stubber
 ([tests/test_providers.py](tests/test_providers.py)).
 
-Status: the Groq live smoke test passed on `main` ([run 46037535775](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46037535775),
+Status: the Groq live smoke test passed on `main` ([run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118),
 `groq` job in [live.yml](.github/workflows/live.yml)): one real completion with token counts, then a one-case suite
 with a priced result ([tests/live/test_live_providers.py](tests/live/test_live_providers.py)). The Bedrock provider is
 unverified: its request and response handling is tested against stubs only, and the `bedrock` live job is skipped
@@ -406,7 +406,8 @@ IAM policy, OIDC trust policy and console steps: [infra/aws/](infra/aws/README.m
 ## Security notes
 
 - Suites load with `yaml.safe_load` only ([loader.py](src/llm_eval_kit/loader.py)); a `!!python/object` tag is
-  rejected ([tests/test_security.py](tests/test_security.py)).
+  rejected ([tests/test_security.py](tests/test_security.py)). The CLI prints an `Error:` line for a rejected tag or a
+  YAML syntax error and exits 1 ([cli.py](src/llm_eval_kit/cli.py), [tests/test_cli.py](tests/test_cli.py)).
 - Regex patterns are limited to 500 characters and compiled at load time; the regex validator refuses outputs over
   100,000 characters, and runs each pattern through the `regex` module with a 1 s timeout (Python's `re` has none),
   so a catastrophic pattern such as `(a+)+$` fails the check with "regex timed out after 1 s" instead of hanging,

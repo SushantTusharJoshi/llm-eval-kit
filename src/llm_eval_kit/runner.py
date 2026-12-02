@@ -119,6 +119,14 @@ def run_suite(
                     all_validators_passed = False
 
         passed = cmp_result.passed and all_validators_passed and cmp_result.error is None
+        # Name the check that failed: a failed validator, not the comparator's "Exact match".
+        detail = cmp_result.detail
+        failed_checks = "; ".join(v["detail"] for v in val_results if not v["passed"])
+        if failed_checks:
+            if cmp_result.passed:
+                detail = f"Validator failed: {failed_checks}"
+            else:
+                detail = f"{detail}; validator failed: {failed_checks}"
 
         results.append(
             ExampleResult(
@@ -128,7 +136,7 @@ def run_suite(
                 comparator=example.comparator,
                 passed=passed,
                 score=cmp_result.score,
-                detail=cmp_result.detail,
+                detail=detail,
                 validator_results=val_results,
                 tags=example.tags,
                 id=example_id(example),

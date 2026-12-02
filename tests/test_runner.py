@@ -168,3 +168,27 @@ class TestRunSuite:
             retrieval_examples=[RetrievalExample(query="q", context_chunks=["chunk"], threshold=0.5)],
         )
         assert not run_suite(suite, MockProvider()).gate_passed
+
+    def test_failed_validator_names_its_reason_in_detail(self):
+        suite = EvalSuite(
+            name="val-detail",
+            examples=[
+                GoldenExample(
+                    input="Describe the password plan",
+                    expected="Mock response to: Describe the password plan",
+                    validators=[ValidatorConfig(type="regex", pattern="(?i)password", invert=True)],
+                ),
+            ],
+        )
+        r = run_suite(suite, MockProvider()).results[0]
+        assert not r.passed
+        assert r.detail.startswith("Validator failed: (inverted) Pattern '(?i)password' matched")
+        assert "Exact match" not in r.detail
+
+    def test_comparator_and_validator_failures_both_named(self):
+        suite = EvalSuite(
+            examples=[GoldenExample(input="q", expected="other", validators=[ValidatorConfig(type="length", max_length=1)])]
+        )
+        r = run_suite(suite, MockProvider(responses={"q": "answer"})).results[0]
+        assert not r.passed
+        assert "validator failed: Length" in r.detail and r.detail != "Exact match"
