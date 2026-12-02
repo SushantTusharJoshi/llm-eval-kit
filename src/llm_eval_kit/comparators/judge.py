@@ -33,8 +33,13 @@ JUDGE_SYSTEM_CONTEXT = (
 )
 
 
+def has_context(context: str | None) -> bool:
+    """A blank or whitespace-only context counts as no context."""
+    return bool(context and context.strip())
+
+
 def judge_system(context: str | None) -> str:
-    return JUDGE_SYSTEM + JUDGE_SYSTEM_CONTEXT if context else JUDGE_SYSTEM
+    return JUDGE_SYSTEM + JUDGE_SYSTEM_CONTEXT if has_context(context) else JUDGE_SYSTEM
 
 
 class JudgeVerdict(BaseModel):
@@ -53,7 +58,8 @@ class JudgeError(ValueError):
 def build_judge_prompt(
     rubric: str, question: str, reference: str, candidate: str, context: str | None = None
 ) -> str:
-    source = f"<context>\n{context}\n</context>\n\n" if context else ""
+    # "</" is escaped inside the context only, so the passage cannot close its own tag and open a new one.
+    source = f"<context>\n{context.replace('</', '&lt;/')}\n</context>\n\n" if has_context(context) else ""
     return (
         f"<rubric>\n{rubric}\n</rubric>\n\n"
         f"<question>\n{question}\n</question>\n\n"
@@ -103,7 +109,7 @@ class JudgeComparator:
         self._ctx = ctx
         self._rubric = rubric
         self._question = question
-        self._context = context
+        self._context = context if has_context(context) else None
         self._rubric_preset = rubric_preset
 
     def compare(self, actual: str, expected: str) -> CompareResult:

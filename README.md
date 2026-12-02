@@ -297,8 +297,10 @@ examples:
   `rubric` and `rubric_preset` at the same level, or an unknown preset name, fails at load time. Free-text `rubric`
   works as before.
 - `context` on a case is the source passage. The judge sees it in `<context>` tags, is told it is data, and it is part
-  of the cache key. `faithfulness` without a `context` is a `comparator_error`, which fails the case without a judge
-  call. Cases without `context` send the same judge prompt as before.
+  of the cache key. `</` inside the context is written as `&lt;/`, so the passage cannot close its tag and add its own
+  rubric. A blank or whitespace-only `context` counts as none. `faithfulness` without a `context` is a
+  `comparator_error`, which fails the case without a judge call. Cases without `context` send the same judge prompt
+  as before.
 
 - The judge must reply with JSON `{"score": <0..1>, "reason": "..."}`. The reply is validated with a strict
   pydantic schema: a string score, a bool, a score outside 0..1, a missing or empty reason, extra keys or prose all

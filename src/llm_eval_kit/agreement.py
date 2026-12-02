@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from llm_eval_kit.calls import ModelCaller
-from llm_eval_kit.comparators.judge import JudgeComparator, JudgeContext
+from llm_eval_kit.comparators.judge import JudgeComparator, JudgeContext, has_context
 from llm_eval_kit.config import JudgeConfig
 from llm_eval_kit.providers.base import LLMProvider, ProviderError
 from llm_eval_kit.providers.factory import PROVIDER_NAMES, build_provider
@@ -114,7 +114,7 @@ def judge_sheet(
         rubric, preset = resolve_rubric(row.get("rubric"), row_preset, config.rubric, config.rubric_preset)
         if not rubric:
             raise ValueError(f"row {row['id']}: no rubric")
-        if preset in PRESETS_NEEDING_CONTEXT and not context:
+        if preset in PRESETS_NEEDING_CONTEXT and not has_context(context):
             raise ValueError(f"row {row['id']}: rubric_preset {preset} needs a context")
         comparator = JudgeComparator(ctx, rubric=rubric, question=row["prompt"], context=context, rubric_preset=preset)
         res = comparator.compare(row["output"], row.get("reference", ""))

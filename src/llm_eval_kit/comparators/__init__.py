@@ -2,7 +2,7 @@
 
 from llm_eval_kit.comparators.cosine import CosineComparator
 from llm_eval_kit.comparators.exact import CompareResult, ExactComparator
-from llm_eval_kit.comparators.judge import JudgeComparator, JudgeContext
+from llm_eval_kit.comparators.judge import JudgeComparator, JudgeContext, has_context
 from llm_eval_kit.comparators.numeric import NumericComparator
 from llm_eval_kit.config import GoldenExample
 from llm_eval_kit.providers.base import Embedder
@@ -40,7 +40,7 @@ def get_comparator(
         rubric, preset = resolve_rubric(example.rubric, example.rubric_preset, cfg.rubric, cfg.rubric_preset)
         if not rubric:
             raise ValueError("Judge comparator requires a rubric or rubric_preset on the case or in the judge: block")
-        if preset in PRESETS_NEEDING_CONTEXT and not example.context:
+        if preset in PRESETS_NEEDING_CONTEXT and not has_context(example.context):
             raise ValueError(f"rubric_preset {preset} needs a context (the source passage) on the case")
         return JudgeComparator(
             judge, rubric=rubric, question=example.input, context=example.context, rubric_preset=preset
