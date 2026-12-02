@@ -65,6 +65,7 @@ class ResultCache:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             data["cached"] = True
+            data["latency_ms"] = None  # no live call was made, so there is no live latency to report
             return Completion(**data)
         except (OSError, ValueError, TypeError):
             return None  # missing or corrupt entry is a miss, never an error

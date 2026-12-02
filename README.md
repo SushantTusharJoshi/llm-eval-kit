@@ -351,7 +351,9 @@ paid judge, so it is not part of CI):
   `--no-cache` bypasses it. All-mock runs are never cached. Embedding vectors use their own key (provider, model,
   base URL, text) under `<cache-dir>/embeddings/` ([cache.py](src/llm_eval_kit/cache.py) `EmbeddingCache`).
 - The report has per-case `input_tokens`, `output_tokens`, `latency_ms`, `cost_usd` and `cached`, plus totals.
-  Cached calls are reported separately and kept out of live latency and cost totals.
+  Cached calls are reported separately and kept out of live latency and cost totals. A cached row has
+  `latency_ms: null`, because no live call was made. `usage.by_role.<role>.cost_usd` is the live cost of that role
+  (`model` or `judge`) and is `null` when none of its live calls had a price.
 - Cost comes from a small dated price table ([pricing.py](src/llm_eval_kit/pricing.py), USD per 1M tokens, checked
   2026-11-27):
 
