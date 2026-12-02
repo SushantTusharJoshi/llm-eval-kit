@@ -83,6 +83,10 @@ class TestRequestAndParse:
             {"data": [{"index": 0, "embedding": [True]}, {"index": 1, "embedding": [0.1]}]},
             {"data": [{"index": 0, "embedding": []}, {"index": 1, "embedding": []}]},
             {"data": [{"index": 0, "embedding": [0.1, 0.2]}, {"index": 1, "embedding": [0.1]}]},
+            {"data": [{"index": 0, "embedding": [0.1]}, {"index": 0, "embedding": [0.2]}]},  # duplicate index
+            {"data": [{"index": 1, "embedding": [0.1]}, {"index": 2, "embedding": [0.2]}]},  # index 0 missing
+            {"data": [{"index": False, "embedding": [0.1]}, {"index": True, "embedding": [0.2]}]},  # bool index
+            {"data": [{"index": "0", "embedding": [0.1]}, {"index": "1", "embedding": [0.2]}]},  # string index
         ],
     )
     def test_malformed_response_is_error(self, key, body):
@@ -164,6 +168,13 @@ class TestSecrets:
             emb.embed(["a"])
         assert FAKE_KEY not in str(err.value) and "***" in str(err.value)
         assert FAKE_KEY not in repr(emb)
+
+    def test_key_cut_by_the_300_char_limit_is_still_masked(self, key):
+        body = "x" * 295 + FAKE_KEY  # old code truncated first, leaving the key's first 5 characters
+        emb = _embedder(lambda r: httpx.Response(401, text=body), retries=0)
+        with pytest.raises(ProviderError) as err:
+            emb.embed(["a"])
+        assert not _leaks(str(err.value), FAKE_KEY, n=4)
 
     def test_key_not_in_cache_files(self, key, tmp_path):
         emb = _embedder(lambda r: httpx.Response(200, json=_ok(["a"])), cache=EmbeddingCache(tmp_path))
@@ -283,6 +294,13 @@ class TestCache:
         assert _embedder(handler, cache=cache).embed(["a", "b", "c"]) == [_vec("a"), _vec("b"), _vec("c")]
         assert calls == [["b"], ["a", "c"]]
 
+    def test_cached_and_fresh_dimension_mismatch_is_error(self, key, tmp_path):
+        cache = EmbeddingCache(tmp_path)
+        emb = _embedder(lambda r: httpx.Response(200, json=_ok(json.loads(r.content)["input"])), cache=cache)
+        cache.put(emb.cache_key("a"), [1.0, 0.0])  # 2-d vector cached earlier; the server returns 3-d
+        with pytest.raises(ProviderError, match="dimension"):
+            emb.embed(["a", "b"])
+
     def test_key_changes_with_model_and_base_url(self, key):
         def h(r):
             return httpx.Response(200, json=_ok(["a"]))
@@ -335,7 +353,26 @@ class FailingEmbedder(Embedder):
         raise ProviderError("openai embedder: HTTP 500: boom", retryable=True, status=500)
 
 
+class TwoDimsEmbedder(Embedder):
+    """Returns vectors of different lengths, the way a broken custom embedder might."""
+
+    def embed(self, texts):
+        return [[1.0, 0.0] if i == 0 else [1.0, 0.0, 0.0] for i in range(len(texts))]
+
+
 class TestRunnerErrors:
+    def test_dimension_mismatch_fails_cosine_and_retrieval(self):
+        suite = EvalSuite(
+            examples=[GoldenExample(input="q", expected="x", comparator="cosine", threshold=0.0)],
+            retrieval_examples=[RetrievalExample(query="q", context_chunks=["c"], threshold=0.0)],
+        )
+        report = run_suite(suite, MockProvider(), TwoDimsEmbedder())
+        r = report.results[0]
+        assert not r.passed and r.error == "comparator_error" and "dimension" in r.detail
+        assert not report.gate_passed
+        ret = report.retrieval_results[0]
+        assert not ret.passed and "dimension" in ret.detail
+
     def test_embedder_error_fails_cosine_and_retrieval(self):
         suite = EvalSuite(
             examples=[GoldenExample(input="q", expected="Mock response to: q", comparator="cosine", threshold=0.0)],

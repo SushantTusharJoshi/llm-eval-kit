@@ -164,7 +164,7 @@ def run_suite(
                 embedder,
                 ret_example.threshold,
             )
-        except ProviderError as e:  # an embedder error fails the check, never passes it
+        except (ProviderError, ValueError) as e:  # an embedder error or dimension mismatch fails the check
             retrieval_results.append(
                 RetrievalExampleResult(
                     query=ret_example.query,

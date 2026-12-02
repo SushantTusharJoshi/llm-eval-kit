@@ -96,7 +96,11 @@ class OpenAICompatibleEmbedder(Embedder):
                 vectors[i] = vec
                 if self.cache is not None:
                     self.cache.put(self.cache_key(texts[i]), vec)
-        return [v for v in vectors if v is not None]
+        result = [v for v in vectors if v is not None]
+        # DECISION: a cached vector from another dimension (or a broken server) is an error, never a truncated score
+        if len({len(v) for v in result}) > 1:
+            raise ProviderError(f"{self.name} embedder: embedding dimensions differ (cached and fresh vectors)")
+        return result
 
     def _request(self, texts: list[str]) -> list[list[float]]:
         try:
@@ -107,7 +111,7 @@ class OpenAICompatibleEmbedder(Embedder):
             raise ProviderError(f"{self.name} embedder: network error ({type(e).__name__})", retryable=True) from None
 
         if resp.status_code >= 400:
-            snippet = redact(resp.text[:300], [self._key])
+            snippet = redact(resp.text, [self._key])[:300]  # mask first, so a cut never leaves part of a key
             raise ProviderError(
                 f"{self.name} embedder: HTTP {resp.status_code}: {snippet}",
                 retryable=resp.status_code in _RETRYABLE_STATUS,
@@ -123,12 +127,18 @@ class OpenAICompatibleEmbedder(Embedder):
     def _parse(self, data: Any, expected: int) -> list[list[float]]:
         """Vectors ordered by ``index``; any other shape is an error, never a guess."""
         try:
-            items = sorted(data["data"], key=lambda d: d["index"])
+            items = list(data["data"])
+            indexes = [d["index"] for d in items]
             vectors = [d["embedding"] for d in items]
         except (KeyError, TypeError) as e:
             raise ProviderError(f"{self.name} embedder: response has no data[].embedding") from e
         if len(vectors) != expected:
             raise ProviderError(f"{self.name} embedder: expected {expected} vectors, got {len(vectors)}")
+        if any(not isinstance(i, int) or isinstance(i, bool) for i in indexes) or sorted(indexes) != list(
+            range(expected)
+        ):
+            raise ProviderError(f"{self.name} embedder: indexes must be 0..{expected - 1}, each exactly once")
+        vectors = [vec for _, vec in sorted(zip(indexes, vectors, strict=True), key=lambda p: p[0])]
         for vec in vectors:
             if (
                 not isinstance(vec, list)

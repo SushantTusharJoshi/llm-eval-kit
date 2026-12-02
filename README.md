@@ -201,8 +201,10 @@ embedder:
   through `call_with_retries` ([reliability.py](src/llm_eval_kit/reliability.py)).
 - Vectors are cached under `<cache-dir>/embeddings/`, keyed on the provider name, model, base URL and text, so a new
   model never reuses an old vector. Only cache misses are sent, in one request per comparison. `--no-cache` bypasses it.
-- A malformed response (wrong count, non-numeric or mixed-length vectors) or a failed call is an error: the `cosine`
-  case fails with `embedder_error` and the retrieval check fails. It is never a pass.
+- A malformed response (wrong count, missing or duplicate `index`, non-numeric or mixed-length vectors), a cached
+  vector whose dimension differs from a fresh one, or a failed call is an error: the `cosine` case fails with
+  `embedder_error` and the retrieval check fails. Cosine similarity itself refuses vectors of unequal length
+  ([math_utils.py](src/llm_eval_kit/math_utils.py)) instead of truncating. It is never a pass.
 - The embedder is built only when a case uses `cosine` (directly or through `default_comparator`) or the suite has
   retrieval checks, so other suites never need the key.
 - Embedding calls are not counted by `--max-cost`, `--max-calls` or `--max-run-tokens`, and have no price in the report.
