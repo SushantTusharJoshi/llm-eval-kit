@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: SushantTusharJoshi/llm-eval-kit@ad538094cc519223bacf56b02f245344349e9f13 # main 2026-12-02
+      - uses: SushantTusharJoshi/llm-eval-kit@27898486822b10b578bf381e0726d0e371503dee # v0.1.1
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         with:
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: SushantTusharJoshi/llm-eval-kit@ad538094cc519223bacf56b02f245344349e9f13 # main 2026-12-02
+      - uses: SushantTusharJoshi/llm-eval-kit@27898486822b10b578bf381e0726d0e371503dee # v0.1.1
         env:
           BEDROCK_MODEL_ID: ${{ vars.BEDROCK_MODEL_ID }}
         with:
