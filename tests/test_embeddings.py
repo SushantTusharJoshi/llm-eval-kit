@@ -19,7 +19,12 @@ from llm_eval_kit.runner import run_suite
 from tests.conftest import StubProvider
 
 FAKE_KEY = "emb_PLANTED_FAKE_KEY_0123456789abcdef"
-KEY_ENV = "MY_EMBEDDER_AUTH"  # the name has no secret-looking word, so only explicit masking can hide it
+KEY_ENV = "EMBEDDER_TEST_API_KEY"
+
+
+def _leaks(text: str, secret: str, n: int = 6) -> bool:
+    """True when any n-character piece of the secret appears in the text."""
+    return any(secret[i : i + n] in text for i in range(len(secret) - n + 1))
 
 
 def _vec(text: str) -> list[float]:
@@ -151,7 +156,9 @@ class TestReliability:
 
 
 class TestSecrets:
-    def test_key_masked_in_error_and_repr(self, key):
+    def test_key_masked_in_error_and_repr(self, key, monkeypatch):
+        # Turn off env-based masking so only the embedder's own explicit masking can hide the key.
+        monkeypatch.setattr("llm_eval_kit.security.secret_values", lambda environ=None: [])
         emb = _embedder(lambda r: httpx.Response(401, text=f"invalid key {FAKE_KEY}"), retries=0)
         with pytest.raises(ProviderError) as err:
             emb.embed(["a"])
@@ -171,12 +178,80 @@ class TestSecrets:
             load_suite(path)
         assert FAKE_KEY not in str(err.value)
 
-    def test_key_pasted_into_api_key_env_rejected_without_echo(self, tmp_path):
+    @pytest.mark.parametrize("value", ["sk-" + FAKE_KEY, "gsk_ABC123def456GHI789jkl012", "ABCDEF123456XYZ789"])
+    def test_key_pasted_into_api_key_env_rejected_without_echo(self, tmp_path, value):
         path = tmp_path / "s.yaml"
-        path.write_text(yaml.dump({"embedder": {"provider": "openai", "api_key_env": "sk-" + FAKE_KEY}}))
-        with pytest.raises(ValueError, match="name of an environment variable") as err:
+        path.write_text(yaml.dump({"embedder": {"provider": "openai", "api_key_env": value}}))
+        with pytest.raises(ValueError, match="api_key_env must") as err:
             load_suite(path)
-        assert FAKE_KEY not in str(err.value)
+        assert not _leaks(str(err.value), value)
+
+    def test_key_shaped_api_key_env_refused_by_client_without_echo(self, monkeypatch):
+        value = "gsk_ABC123def456GHI789jkl012"
+        with pytest.raises(ValueError, match="api_key_env must") as err:
+            OpenAICompatibleEmbedder("m", api_key_env=value)
+        assert not _leaks(str(err.value), value)
+
+    @pytest.mark.parametrize("field", ["key", "token", "sk-proj-" + FAKE_KEY])
+    def test_unknown_embedder_field_rejected_without_echo(self, tmp_path, capsys, field):
+        secret = "sk-proj-" + FAKE_KEY
+        path = tmp_path / "s.yaml"
+        path.write_text(yaml.dump({"embedder": {"provider": "openai", field: secret}}))
+        with pytest.raises(ValueError, match="unknown field") as err:
+            load_suite(path)
+        assert not _leaks(str(err.value), secret)
+        assert cli.main(["--mock", str(path)]) == 1
+        captured = capsys.readouterr()
+        assert not _leaks(captured.out + captured.err, secret)
+
+    @pytest.mark.parametrize("field,value", [("provider", "sk-proj-" + FAKE_KEY), ("model", ["sk-proj-" + FAKE_KEY])])
+    def test_bad_known_field_rejected_without_echo(self, tmp_path, field, value):
+        path = tmp_path / "s.yaml"
+        path.write_text(yaml.dump({"embedder": {"provider": "openai", field: value}}))
+        with pytest.raises(ValueError) as err:
+            load_suite(path)
+        assert not _leaks(str(err.value), "sk-proj-" + FAKE_KEY)
+
+
+class TestWhereTheKeyMayGo:
+    @pytest.mark.parametrize("name", ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "GROQ_KEY", "openai_api_key", "_API_KEY"])
+    def test_only_api_key_env_names_allowed(self, tmp_path, name):
+        path = tmp_path / "s.yaml"
+        path.write_text(yaml.dump({"embedder": {"provider": "openai", "api_key_env": name}}))
+        with pytest.raises(ValueError, match="api_key_env must"):
+            load_suite(path)
+        with pytest.raises(ValueError):
+            EmbedderConfig(provider="openai", api_key_env=name)
+        with pytest.raises(ValueError, match="api_key_env must"):
+            OpenAICompatibleEmbedder("m", api_key_env=name)
+
+    @pytest.mark.parametrize("name", ["OPENAI_API_KEY", "GROQ_API_KEY", "MY_EMBEDDINGS_API_KEY"])
+    def test_api_key_names_accepted(self, name):
+        assert EmbedderConfig(provider="openai", api_key_env=name).api_key_env == name
+
+    @pytest.mark.parametrize(
+        "url", ["http://evil.example/v1", "http://10.0.0.5:8000/v1", "ftp://host/v1", "file:///etc/passwd", "https:///v1",
+                "http://localhost.evil.example/v1"]
+    )
+    def test_non_https_remote_base_url_refused(self, tmp_path, key, monkeypatch, url):
+        path = tmp_path / "s.yaml"
+        path.write_text(yaml.dump({"embedder": {"provider": "openai", "base_url": url, "api_key_env": KEY_ENV}}))
+        with pytest.raises(ValueError, match="base_url must"):
+            load_suite(path)
+        with pytest.raises(ValueError):
+            EmbedderConfig(provider="openai", base_url=url)
+        with pytest.raises(ValueError, match="base_url must"):
+            OpenAICompatibleEmbedder("m", base_url=url, api_key_env=KEY_ENV)
+        monkeypatch.setenv("OPENAI_EMBEDDING_BASE_URL", url)  # the env fallback is checked too
+        with pytest.raises(ValueError, match="base_url must"):
+            build_embedder(EmbedderConfig(provider="openai", model="m", api_key_env=KEY_ENV))
+
+    @pytest.mark.parametrize(
+        "url", ["https://api.openai.com/v1", "http://localhost:8080/v1", "http://127.0.0.1:9000/v1", "https://10.0.0.5/v1"]
+    )
+    def test_https_or_local_base_url_accepted(self, key, url):
+        assert OpenAICompatibleEmbedder("m", base_url=url, api_key_env=KEY_ENV).base_url == url.rstrip("/")
+        assert EmbedderConfig(provider="openai", base_url=url).base_url == url
 
 
 class TestCache:

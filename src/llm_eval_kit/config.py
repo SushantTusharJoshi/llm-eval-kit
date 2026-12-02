@@ -5,7 +5,9 @@ with clear error messages instead of crashing mid-eval.
 """
 
 import hashlib
+import re
 from typing import Literal
+from urllib.parse import urlsplit
 
 import regex
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -118,7 +120,39 @@ class JudgeConfig(BaseModel):
         return self
 
 
-ENV_VAR_NAME_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
+# The embedder sends the named env var as a Bearer token to base_url, so both are
+# fenced: only an upper snake case name ending in _API_KEY (never GITHUB_TOKEN or
+# AWS_SECRET_ACCESS_KEY), and only https, or plain http to this machine.
+API_KEY_ENV_PATTERN = r"^[A-Z][A-Z0-9_]{0,59}_API_KEY$"
+EMBEDDER_FIELDS = ("provider", "model", "base_url", "api_key_env")
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
+
+
+def api_key_env_problem(name: object) -> str | None:
+    """Why ``name`` is not allowed as ``api_key_env``, or None. The message never repeats the name."""
+    if isinstance(name, str) and re.fullmatch(API_KEY_ENV_PATTERN, name):
+        return None
+    return (
+        "embedder: api_key_env must be the name of an environment variable in upper snake case ending in "
+        "_API_KEY (for example OPENAI_API_KEY), not the key itself"
+    )
+
+
+def base_url_problem(url: object) -> str | None:
+    """Why ``url`` is not allowed as an embedder base URL, or None. The message never repeats the URL."""
+    problem = "embedder: base_url must be an https URL, or http only for localhost or 127.0.0.1"
+    if not isinstance(url, str):
+        return problem
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return problem
+    if not host:
+        return problem
+    if parts.scheme == "https" or (parts.scheme == "http" and host in LOCAL_HOSTS):
+        return None
+    return problem
 
 
 class EmbedderConfig(BaseModel):
@@ -133,7 +167,15 @@ class EmbedderConfig(BaseModel):
     provider: Literal["mock", "openai"] = "mock"
     model: str | None = None  # default: OPENAI_EMBEDDING_MODEL
     base_url: str | None = None  # default: OPENAI_EMBEDDING_BASE_URL or https://api.openai.com/v1
-    api_key_env: str = Field(default="OPENAI_API_KEY", pattern=ENV_VAR_NAME_PATTERN)
+    api_key_env: str = Field(default="OPENAI_API_KEY", pattern=API_KEY_ENV_PATTERN)
+
+    @field_validator("base_url")
+    @classmethod
+    def _base_url_is_safe(cls, v: str | None) -> str | None:
+        problem = None if v is None else base_url_problem(v)
+        if problem:
+            raise ValueError(problem)
+        return v
 
 
 class GuardrailExample(BaseModel):

@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 
 from llm_eval_kit.cache import EmbeddingCache, make_cache_key
-from llm_eval_kit.config import EmbedderConfig
+from llm_eval_kit.config import EmbedderConfig, api_key_env_problem, base_url_problem
 from llm_eval_kit.providers.base import Embedder, ProviderError
 from llm_eval_kit.providers.mock import MockEmbedder
 from llm_eval_kit.providers.openai_compat import _RETRYABLE_STATUS, _retry_after_seconds
@@ -47,6 +47,10 @@ class OpenAICompatibleEmbedder(Embedder):
         transport: httpx.BaseTransport | None = None,
         sleep: Callable[[float], None] = time.sleep,
     ):
+        # The key is sent as a Bearer token to base_url, so both are checked first.
+        for problem in (api_key_env_problem(api_key_env), base_url_problem(base_url)):
+            if problem:
+                raise ValueError(problem)
         key = os.environ.get(api_key_env)
         if not key:
             raise ValueError(f"{name} embedder: no API key; set the {api_key_env} environment variable")

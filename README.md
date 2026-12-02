@@ -186,12 +186,17 @@ embedder:
   provider: openai              # mock (default) or openai: any server with POST {base_url}/embeddings
   model: text-embedding-3-small # or OPENAI_EMBEDDING_MODEL
   base_url: https://api.openai.com/v1   # or OPENAI_EMBEDDING_BASE_URL; this is the default
-  api_key_env: OPENAI_API_KEY   # the NAME of the env var that holds the key (default OPENAI_API_KEY)
+  api_key_env: OPENAI_API_KEY   # the NAME of the env var holding the key; must end in _API_KEY (default OPENAI_API_KEY)
 ```
 
-- The key comes only from the named environment variable. A suite with an `api_key` field, or an `api_key_env` that
-  is not a variable name, is refused at load time without echoing the value ([loader.py](src/llm_eval_kit/loader.py)).
-  The key is sent only in the Authorization header, masked out of every error message, and not in `repr()`.
+- The key comes only from the named environment variable, and the suite decides where it is sent, so both are
+  fenced ([config.py](src/llm_eval_kit/config.py)): `api_key_env` must be an upper snake case name ending in
+  `_API_KEY` (so a suite cannot send `GITHUB_TOKEN` or `AWS_SECRET_ACCESS_KEY`), and `base_url` (or
+  `OPENAI_EMBEDDING_BASE_URL`) must be `https`, or plain `http` only for `localhost` or `127.0.0.1`.
+- A suite with an `api_key` field, an unknown field, or a bad `provider`, `model`, `api_key_env` or `base_url` in the
+  `embedder:` block is refused at load time with a fixed message that repeats no name or value from the suite
+  ([loader.py](src/llm_eval_kit/loader.py)). The key is sent only in the Authorization header, masked out of every
+  error message, and not in `repr()`.
 - Same timeout (`--timeout`) and bounded retries (`--retries`, Retry-After honoured up to 60 s) as the chat providers,
   through `call_with_retries` ([reliability.py](src/llm_eval_kit/reliability.py)).
 - Vectors are cached under `<cache-dir>/embeddings/`, keyed on the provider name, model, base URL and text, so a new

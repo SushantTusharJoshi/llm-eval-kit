@@ -1,30 +1,45 @@
 """Load eval suites from YAML or JSON files."""
 
 import json
-import re
 from pathlib import Path
 
 import yaml
 
-from llm_eval_kit.config import ENV_VAR_NAME_PATTERN, EvalSuite
+from llm_eval_kit.config import EMBEDDER_FIELDS, EvalSuite, api_key_env_problem, base_url_problem
 
 
 def _check_embedder_block(raw: dict) -> None:
-    """Refuse a key pasted into the suite before pydantic, whose errors would echo the value."""
-    block = raw.get("embedder")
-    if not isinstance(block, dict):
+    """Validate the embedder block before pydantic, whose errors would echo a pasted key.
+
+    Every message here is fixed text: no field name or value from the suite is repeated.
+    """
+    if "embedder" not in raw or raw["embedder"] is None:
         return
+    block = raw["embedder"]
+    if not isinstance(block, dict):
+        raise ValueError("embedder must be a mapping")
     if "api_key" in block:
         raise ValueError(
             "embedder: api_key is not allowed in a suite file; put the key in an environment variable "
             "and name that variable with api_key_env"
         )
-    env = block.get("api_key_env")
-    if env is not None and not (isinstance(env, str) and re.fullmatch(ENV_VAR_NAME_PATTERN, env)):
+    unknown = [k for k in block if k not in EMBEDDER_FIELDS]
+    if unknown:
         raise ValueError(
-            "embedder: api_key_env must be the name of an environment variable "
-            "(letters, digits and underscores), not the key itself"
+            f"embedder: {len(unknown)} unknown field(s); allowed fields are {', '.join(EMBEDDER_FIELDS)}"
         )
+    if block.get("provider", "mock") not in ("mock", "openai"):
+        raise ValueError("embedder: provider must be mock or openai")
+    if "model" in block and block["model"] is not None and not isinstance(block["model"], str):
+        raise ValueError("embedder: model must be a string")
+    if "api_key_env" in block:
+        problem = api_key_env_problem(block["api_key_env"])
+        if problem:
+            raise ValueError(problem)
+    if block.get("base_url") is not None:
+        problem = base_url_problem(block["base_url"])
+        if problem:
+            raise ValueError(problem)
 
 
 def load_suite(path: str | Path) -> EvalSuite:
