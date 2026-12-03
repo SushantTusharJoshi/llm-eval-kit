@@ -38,6 +38,7 @@ flowchart TD
 | Why check before, not after? | After is too late; the money is spent. `self.budget.check()` runs first. |
 | Can one call blow past the cap? | Yes, by one call at most; the next `check()` refuses. |
 | Does the judge count? | Yes; the judge calls the same `ModelCaller.call` with `role="judge"`. |
+| Do embeddings count? | Yes; the embeddings client runs `budget.check()` before each request with a cache miss, then `ModelCaller.record` with `role="embedding"`. |
 | Unknown price? | Cost is None, the budget cannot enforce USD, and the CLI warns to use `--max-calls`. |
 
 ## Twists

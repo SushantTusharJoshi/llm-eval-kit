@@ -187,13 +187,15 @@ embedder:
   model: text-embedding-3-small # or OPENAI_EMBEDDING_MODEL
   base_url: https://api.openai.com/v1   # or OPENAI_EMBEDDING_BASE_URL; this is the default
   api_key_env: OPENAI_API_KEY   # the NAME of the env var holding the key; must end in _API_KEY (default OPENAI_API_KEY)
+  price_per_1k_tokens: 0.00002  # optional: USD per 1K input tokens, check your provider's price; unset = cost unknown
 ```
 
 - The key comes only from the named environment variable, and the suite decides where it is sent, so both are
   fenced ([config.py](src/llm_eval_kit/config.py)): `api_key_env` must be an upper snake case name ending in
   `_API_KEY` (so a suite cannot send `GITHUB_TOKEN` or `AWS_SECRET_ACCESS_KEY`), and `base_url` (or
   `OPENAI_EMBEDDING_BASE_URL`) must be `https`, or plain `http` only for `localhost` or `127.0.0.1`.
-- A suite with an `api_key` field, an unknown field, or a bad `provider`, `model`, `api_key_env` or `base_url` in the
+- A suite with an `api_key` field, an unknown field, or a bad `provider`, `model`, `api_key_env`, `base_url` or
+  `price_per_1k_tokens` (not a finite number 0 or more) in the
   `embedder:` block is refused at load time with a fixed message that repeats no name or value from the suite
   ([loader.py](src/llm_eval_kit/loader.py)). The key is sent only in the Authorization header, masked out of every
   error message, and not in `repr()`.
@@ -207,7 +209,16 @@ embedder:
   ([math_utils.py](src/llm_eval_kit/math_utils.py)) instead of truncating. It is never a pass.
 - The embedder is built only when a case uses `cosine` (directly or through `default_comparator`) or the suite has
   retrieval checks, so other suites never need the key.
-- Embedding calls are not counted by `--max-cost`, `--max-calls` or `--max-run-tokens`, and have no price in the report.
+- Each embeddings request (one per comparison or retrieval check with a cache miss) is checked against the run limits
+  before it goes out and counts as one call toward `--max-calls`; its `usage.prompt_tokens` count toward
+  `--max-run-tokens`; and `price_per_1k_tokens` times those tokens counts toward `--max-cost`. A stopped cosine case
+  is `not_run` ("Not scored"), a stopped retrieval check fails with "Not run", and the CLI exits 3. Cache hits and
+  failed requests are not charged. Without `price_per_1k_tokens`, or when the server sends no whole-number
+  `usage.prompt_tokens`, the cost is `null`, never a guess. With `--max-cost`, the CLI warns before the run when the
+  price is unset, and after the run with the number of embedding calls that reported no token count. The mock embedder makes no request and is never counted
+  ([providers/embeddings.py](src/llm_eval_kit/providers/embeddings.py), [calls.py](src/llm_eval_kit/calls.py)).
+- The report lists embedding requests under `usage.by_role.embedding` (`live_calls`, `cached_calls`, `cost_usd`) and
+  includes them in the `usage` totals (input tokens; output tokens are 0) and in the live latency mean.
 - Tests use an httpx mock transport and a stub HTTP server on localhost, never a live API
   ([tests/test_embeddings.py](tests/test_embeddings.py)). Unverified against a live embeddings API.
 
@@ -354,7 +365,7 @@ paid judge, so it is not part of CI):
 - The report has per-case `input_tokens`, `output_tokens`, `latency_ms`, `cost_usd` and `cached`, plus totals.
   Cached calls are reported separately and kept out of live latency and cost totals. A cached row has
   `latency_ms: null`, because no live call was made. `usage.by_role.<role>.cost_usd` is the live cost of that role
-  (`model` or `judge`) and is `null` when none of its live calls had a price.
+  (`model`, `judge` or `embedding`) and is `null` when none of its live calls had a price.
 - Cost comes from a small dated price table ([pricing.py](src/llm_eval_kit/pricing.py), USD per 1M tokens, checked
   2026-11-27):
 
@@ -368,7 +379,8 @@ paid judge, so it is not part of CI):
   Any other model or region reports cost as `null`, not a guess.
 - `--max-cost USD` stops the run when estimated live spend reaches the cap; remaining cases are marked `not_run` and
   the CLI exits 3 (`test_tiny_max_cost_exits_3` in [tests/test_cli.py](tests/test_cli.py)). The check runs before each call, so a run can pass the cap by at most one call. If the model has no
-  price, the CLI warns that the cap cannot be enforced; use `--max-calls` or `--max-run-tokens` too.
+  price, the CLI warns that the cap cannot be enforced; use `--max-calls` or `--max-run-tokens` too. Embedding
+  requests count too, priced by the suite's `embedder.price_per_1k_tokens` (see [Embeddings](#embeddings)).
 
 For Bedrock-side numbers, CloudWatch already has `AWS/Bedrock` metrics; see [docs/cloudwatch.md](docs/cloudwatch.md).
 

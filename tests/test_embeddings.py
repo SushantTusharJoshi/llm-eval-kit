@@ -10,11 +10,13 @@ import yaml
 
 from llm_eval_kit import cli
 from llm_eval_kit.cache import EmbeddingCache
+from llm_eval_kit.calls import ModelCaller
 from llm_eval_kit.config import EmbedderConfig, EvalSuite, GoldenExample, RetrievalExample
 from llm_eval_kit.loader import load_suite
 from llm_eval_kit.providers.base import Embedder, ProviderError
 from llm_eval_kit.providers.embeddings import OpenAICompatibleEmbedder, build_embedder
 from llm_eval_kit.providers.mock import MockEmbedder, MockProvider
+from llm_eval_kit.reliability import Budget, BudgetExceeded, RunLimits
 from llm_eval_kit.runner import run_suite
 from tests.conftest import StubProvider
 
@@ -483,3 +485,247 @@ class TestCLI:
         out = tmp_path / "r.json"
         assert cli.main(["--provider", "groq", str(path), "--report", str(out), "--no-cache"]) == 1
         assert json.loads(out.read_text())["results"][0]["error"] == "comparator_error"
+
+
+# --- embedding calls count toward the run limits and the report (mock transport and stub server only) ---
+
+
+def _counting_handler(calls, usage=True):
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body["input"])
+        data = _ok(body["input"])
+        if not usage:
+            del data["usage"]
+        return httpx.Response(200, json=data)
+
+    return handler
+
+
+class TestRunLimits:
+    def test_embedding_call_counts_toward_max_calls(self, key):
+        calls = []
+        caller = ModelCaller(budget=Budget(RunLimits(max_calls=1)))
+        emb = _embedder(_counting_handler(calls), caller=caller)
+        emb.embed(["a", "b"])
+        with pytest.raises(BudgetExceeded, match="max calls"):
+            emb.embed(["c"])
+        assert calls == [["a", "b"]]  # the refused request never went out
+        assert caller.budget.calls == 1
+
+    def test_model_and_embedding_calls_share_max_calls(self, key):
+        calls = []
+        caller = ModelCaller(budget=Budget(RunLimits(max_calls=2)))
+        caller.call(StubProvider(), "q")
+        emb = _embedder(_counting_handler(calls), caller=caller)
+        emb.embed(["a"])
+        with pytest.raises(BudgetExceeded):
+            emb.embed(["b"])
+        with pytest.raises(BudgetExceeded):
+            caller.call(StubProvider(), "q2")
+        assert len(calls) == 1
+
+    def test_embedding_tokens_count_toward_max_run_tokens(self, key):
+        calls = []
+        caller = ModelCaller(budget=Budget(RunLimits(max_tokens=3)))  # the stub reports prompt_tokens 3
+        emb = _embedder(_counting_handler(calls), caller=caller)
+        emb.embed(["a"])
+        assert caller.budget.tokens == 3
+        with pytest.raises(BudgetExceeded, match="max run tokens"):
+            emb.embed(["b"])
+        assert len(calls) == 1
+
+    def test_configured_price_counts_toward_max_cost(self, key):
+        calls = []
+        caller = ModelCaller(budget=Budget(RunLimits(max_cost_usd=0.002)))
+        emb = _embedder(_counting_handler(calls), caller=caller, price_per_1k_tokens=1.0)
+        emb.embed(["a"])  # 3 tokens at $1 per 1K = $0.003
+        assert caller.budget.cost_usd == pytest.approx(0.003)
+        with pytest.raises(BudgetExceeded, match="spend cap"):
+            emb.embed(["b"])
+        assert len(calls) == 1
+        usage = caller.totals()
+        assert usage.by_role["embedding"] == {"live_calls": 1, "cached_calls": 0, "cost_usd": pytest.approx(0.003)}
+        assert usage.live_cost_usd == pytest.approx(0.003)
+        assert usage.live_input_tokens == 3 and usage.live_output_tokens == 0
+
+    def test_unknown_price_stays_null(self, key):
+        caller = ModelCaller(budget=Budget(RunLimits(max_cost_usd=0.000001)))
+        emb = _embedder(_counting_handler([]), caller=caller)
+        emb.embed(["a"])
+        emb.embed(["b"])  # no price, so the USD cap cannot see these calls; nothing is guessed
+        usage = caller.totals()
+        assert usage.by_role["embedding"]["cost_usd"] is None
+        assert usage.live_cost_usd is None and usage.live_unpriced_calls == 2
+        assert caller.budget.cost_usd == 0.0
+
+    def test_missing_usage_means_unknown_tokens_and_cost(self, key):
+        caller = ModelCaller()
+        emb = _embedder(_counting_handler([], usage=False), caller=caller, price_per_1k_tokens=1.0)
+        emb.embed(["a"])
+        rec = caller.ledger[0]
+        assert rec.role == "embedding" and rec.completion.input_tokens is None and rec.cost_usd is None
+        assert caller.budget.calls == 1 and caller.budget.tokens == 0
+
+    @pytest.mark.parametrize("usage", [{"prompt_tokens": "3"}, {"prompt_tokens": True}, {"prompt_tokens": -1}, "x"])
+    def test_malformed_usage_is_unknown_not_a_guess(self, key, usage):
+        def handler(request):
+            data = _ok(json.loads(request.content)["input"])
+            data["usage"] = usage
+            return httpx.Response(200, json=data)
+
+        caller = ModelCaller()
+        _embedder(handler, caller=caller, price_per_1k_tokens=1.0).embed(["a"])
+        assert caller.ledger[0].completion.input_tokens is None and caller.ledger[0].cost_usd is None
+
+    def test_cache_hit_is_not_charged(self, key, tmp_path):
+        calls = []
+        cache = EmbeddingCache(tmp_path)
+        _embedder(_counting_handler(calls), cache=cache).embed(["a"])
+        caller = ModelCaller(budget=Budget(RunLimits(max_calls=0)))  # any live request would be refused
+        emb = _embedder(_counting_handler(calls), cache=cache, caller=caller, price_per_1k_tokens=1.0)
+        assert emb.embed(["a"]) == [_vec("a")]
+        assert len(calls) == 1 and caller.budget.calls == 0
+        assert caller.totals().by_role["embedding"] == {"live_calls": 0, "cached_calls": 1, "cost_usd": None}
+
+    def test_failed_request_is_not_charged(self, key):
+        caller = ModelCaller()
+        emb = _embedder(lambda r: httpx.Response(400, json={"error": "bad"}), caller=caller)
+        with pytest.raises(ProviderError):
+            emb.embed(["a"])
+        assert caller.budget.calls == 0 and caller.ledger == []
+
+    def test_build_embedder_passes_price_and_caller(self, key):
+        caller = ModelCaller()
+        cfg = EmbedderConfig(provider="openai", model="m", base_url="http://localhost:2/v1", api_key_env=KEY_ENV,
+                             price_per_1k_tokens=0.02)
+        emb = build_embedder(cfg, caller=caller)
+        assert emb.price_per_1k_tokens == 0.02 and emb.caller is caller
+
+
+class TestRunnerStopsOnEmbeddingLimit:
+    def _suite(self):
+        return EvalSuite(
+            examples=[
+                GoldenExample(id="a", input="q1", expected="stub: q1", comparator="cosine", threshold=0.0),
+                GoldenExample(id="b", input="q2", expected="stub: q2", comparator="cosine", threshold=0.0),
+            ],
+            retrieval_examples=[RetrievalExample(query="q", context_chunks=["c"], threshold=0.0)],
+        )
+
+    def test_cosine_and_retrieval_stop_cleanly(self, key):
+        calls = []
+        # case a: model + embedding call; case b: model call allowed, its embedding call refused
+        caller = ModelCaller(budget=Budget(RunLimits(max_calls=3)))
+        emb = _embedder(_counting_handler(calls), caller=caller)
+        report = run_suite(self._suite(), StubProvider(), emb, caller=caller)
+        assert report.results[0].passed
+        b = report.results[1]
+        assert not b.passed and b.error == "not_run" and b.detail.startswith("Not scored: max calls")
+        ret = report.retrieval_results[0]
+        assert not ret.passed and ret.detail.startswith("Not run: max calls")
+        assert report.stopped_reason and "max calls" in report.stopped_reason
+        assert not report.gate_passed
+        assert len(calls) == 1
+        assert report.to_dict()["usage"]["by_role"]["embedding"]["live_calls"] == 1
+
+    def test_retrieval_stop_alone_sets_stopped_reason(self, key):
+        suite = EvalSuite(retrieval_examples=[RetrievalExample(query="q", context_chunks=["c"], threshold=0.0)])
+        caller = ModelCaller(budget=Budget(RunLimits(max_calls=0)))
+        report = run_suite(suite, StubProvider(), _embedder(_counting_handler([]), caller=caller), caller=caller)
+        assert report.stopped_reason and not report.gate_passed
+        assert report.retrieval_results[0].detail.startswith("Not run:")
+
+
+class TestPriceConfig:
+    def test_price_loads_from_suite(self, tmp_path):
+        path = tmp_path / "s.yaml"
+        path.write_text(yaml.dump({"embedder": {"provider": "openai", "model": "m", "price_per_1k_tokens": 0.00002}}))
+        assert load_suite(path).embedder.price_per_1k_tokens == pytest.approx(0.00002)
+
+    @pytest.mark.parametrize("value", ["sk-proj-" + FAKE_KEY, -0.01, True, [1], float("inf"), float("nan"), pytest.param(10**400, id="huge-int")])
+    def test_bad_price_rejected_without_echo(self, tmp_path, value):
+        path = tmp_path / "s.yaml"
+        path.write_text(yaml.dump({"embedder": {"provider": "openai", "price_per_1k_tokens": value}}))
+        with pytest.raises(ValueError, match="price_per_1k_tokens must be") as err:
+            load_suite(path)
+        assert not _leaks(str(err.value), "sk-proj-" + FAKE_KEY)
+
+    def test_negative_price_rejected_by_model(self):
+        with pytest.raises(ValueError):
+            EmbedderConfig(provider="openai", price_per_1k_tokens=-1)
+
+
+class TestCLIRunLimits:
+    def _args(self, tmp_path, port, *extra, **suite_extra):
+        out = tmp_path / "r.json"
+        suite = _cli_suite(tmp_path, port, **suite_extra)
+        return ["--provider", "groq", suite, "--no-cache", "--report", str(out), *extra], out
+
+    def test_max_calls_counts_embedding_calls_and_exits_3(self, key, tmp_path, monkeypatch, stub_server):
+        monkeypatch.setattr(cli, "build_provider", lambda *a, **k: StubProvider())
+        args, out = self._args(tmp_path, stub_server.server_port, "--max-calls", "2")
+        assert cli.main(args) == 3  # model call + cosine embedding call, then the retrieval check is refused
+        report = json.loads(out.read_text())
+        assert len(stub_server.seen) == 1
+        assert report["retrieval_results"][0]["detail"].startswith("Not run: max calls")
+        assert report["usage"]["by_role"]["embedding"]["live_calls"] == 1
+        assert report["usage"]["live_calls"] == 2
+
+    def test_price_from_suite_is_in_report_per_role(self, key, tmp_path, monkeypatch, stub_server, capsys):
+        monkeypatch.setattr(cli, "build_provider", lambda *a, **k: StubProvider())
+        embedder = {"provider": "openai", "model": "embed-small", "api_key_env": KEY_ENV,
+                    "base_url": f"http://127.0.0.1:{stub_server.server_port}/v1", "price_per_1k_tokens": 0.5}
+        args, out = self._args(tmp_path, stub_server.server_port, "--max-cost", "1", embedder=embedder)
+        assert cli.main(args) == 0
+        by_role = json.loads(out.read_text())["usage"]["by_role"]
+        assert by_role["embedding"]["live_calls"] == 2
+        assert by_role["embedding"]["cost_usd"] == pytest.approx(2 * 3 * 0.5 / 1000)
+        assert by_role["model"]["cost_usd"] == pytest.approx(0.00045)
+        assert "no embedding price" not in capsys.readouterr().err
+
+    def test_max_cost_warns_when_embedding_price_unknown(self, key, tmp_path, monkeypatch, stub_server, capsys):
+        monkeypatch.setattr(cli, "build_provider", lambda *a, **k: StubProvider())
+        args, out = self._args(tmp_path, stub_server.server_port, "--max-cost", "1")
+        assert cli.main(args) == 0
+        assert "no embedding price" in capsys.readouterr().err
+        assert json.loads(out.read_text())["usage"]["by_role"]["embedding"]["cost_usd"] is None
+
+    def test_max_cost_warns_after_run_when_embedding_tokens_unknown(self, key, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr(cli, "build_provider", lambda *a, **k: StubProvider())
+
+        class NoUsageHandler(_StubHandler):
+            def do_POST(self):  # noqa: N802 (http.server API)
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                data = _ok(body["input"])
+                del data["usage"]
+                out = json.dumps(data).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), NoUsageHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            port = server.server_port
+            embedder = {"provider": "openai", "model": "embed-small", "api_key_env": KEY_ENV,
+                        "base_url": f"http://127.0.0.1:{port}/v1", "price_per_1k_tokens": 0.5}
+            args, out = self._args(tmp_path, port, "--max-cost", "1", embedder=embedder)
+            assert cli.main(args) == 0
+            err = capsys.readouterr().err
+            assert "2 embedding call(s) reported no token count" in err
+            assert "no embedding price" not in err  # the price is set; only the token count is missing
+            assert json.loads(out.read_text())["usage"]["by_role"]["embedding"]["cost_usd"] is None
+            # without --max-cost there is no cap to warn about
+            args, _ = self._args(tmp_path, port, embedder=embedder)
+            assert cli.main(args) == 0
+            assert "reported no token count" not in capsys.readouterr().err
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_max_calls_help_mentions_embedding_requests(self):
+        action = next(a for a in cli.build_parser()._actions if "--max-calls" in a.option_strings)
+        assert "embedding" in action.help

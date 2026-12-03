@@ -20,7 +20,7 @@ from llm_eval_kit.guardrails import guardrail_from_env
 from llm_eval_kit.loader import load_suite
 from llm_eval_kit.pricing import lookup_price
 from llm_eval_kit.providers.base import ProviderError
-from llm_eval_kit.providers.embeddings import build_embedder
+from llm_eval_kit.providers.embeddings import OpenAICompatibleEmbedder, build_embedder
 from llm_eval_kit.providers.factory import PROVIDER_NAMES, build_provider
 from llm_eval_kit.providers.mock import MockEmbedder
 from llm_eval_kit.regression import evaluate_regression, load_baseline, regression_summary, write_baseline
@@ -84,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     limits = parser.add_argument_group("run limits")
     limits.add_argument("--max-cost", type=float, metavar="USD", help="Stop when estimated live spend reaches this")
-    limits.add_argument("--max-calls", type=int, help="Stop after this many live model calls")
+    limits.add_argument("--max-calls", type=int, help="Stop after this many live calls (model, judge and embedding requests)")
     limits.add_argument("--max-run-tokens", type=int, help="Stop after this many live tokens (in + out)")
     limits.add_argument("--timeout", type=float, default=60.0, help="Per-request timeout in seconds (default: 60)")
     limits.add_argument("--retries", type=int, default=4, help="Retries for throttles/timeouts/5xx; a Retry-After header is honoured up to 60 s (default: 4)")
@@ -177,25 +177,6 @@ def main(argv: list[str] | None = None) -> int:
     if suite.guardrail_examples and not args.no_guardrails:
         guardrail, guardrail_skip = guardrail_from_env(args.region)
 
-    # The embedder for cosine cases and retrieval checks. --mock always uses the mock
-    # embedder so it stays offline; live providers use the suite's embedder: block,
-    # and get no embedder without one.
-    embedder = None
-    if provider_name == "mock":
-        embedder = MockEmbedder(dim=args.embed_dim)
-        if suite.embedder is not None and suite.embedder.provider != "mock":
-            print("Note: the mock provider uses the mock embedder; the suite's embedder: block is ignored.",
-                  file=sys.stderr)
-    elif suite.embedder is not None and _needs_embedder(suite):
-        try:
-            embedder = build_embedder(
-                suite.embedder, mock_dim=args.embed_dim, timeout_s=args.timeout, retries=args.retries,
-                cache=None if args.no_cache else EmbeddingCache(args.cache_dir),
-            )
-        except ValueError as e:
-            print(f"Error: {redact(str(e))}", file=sys.stderr)  # every embedder message already names the embedder
-            return 1
-
     # Mock calls are free and deterministic, so an all-mock run is never cached.
     all_mock = provider_name == "mock" and (judge_provider is None or judge_provider.name == "mock")
     cache = None if (args.no_cache or all_mock) else ResultCache(args.cache_dir)
@@ -210,10 +191,50 @@ def main(argv: list[str] | None = None) -> int:
             )
     caller = ModelCaller(cache=cache, budget=budget)
 
+    # The embedder for cosine cases and retrieval checks. --mock always uses the mock
+    # embedder so it stays offline; live providers use the suite's embedder: block,
+    # and get no embedder without one.
+    embedder = None
+    if provider_name == "mock":
+        embedder = MockEmbedder(dim=args.embed_dim)
+        if suite.embedder is not None and suite.embedder.provider != "mock":
+            print("Note: the mock provider uses the mock embedder; the suite's embedder: block is ignored.",
+                  file=sys.stderr)
+    elif suite.embedder is not None and _needs_embedder(suite):
+        try:
+            embedder = build_embedder(
+                suite.embedder, mock_dim=args.embed_dim, timeout_s=args.timeout, retries=args.retries,
+                cache=None if args.no_cache else EmbeddingCache(args.cache_dir), caller=caller,
+            )
+        except ValueError as e:
+            print(f"Error: {redact(str(e))}", file=sys.stderr)  # every embedder message already names the embedder
+            return 1
+        if (
+            args.max_cost is not None
+            and isinstance(embedder, OpenAICompatibleEmbedder)
+            and embedder.price_per_1k_tokens is None
+        ):
+            print(
+                "Warning: no embedding price; --max-cost cannot count embedding calls. "
+                "Set embedder.price_per_1k_tokens in the suite, or use --max-calls or --max-run-tokens as well.",
+                file=sys.stderr,
+            )
+
     report = run_suite(
         suite, provider, embedder, caller=caller,
         judge_provider=judge_provider, guardrail=guardrail, guardrail_skip_reason=guardrail_skip,
     )
+
+    if args.max_cost is not None:
+        unknown = sum(
+            1 for r in caller.ledger
+            if r.role == "embedding" and not r.completion.cached and r.completion.input_tokens is None
+        )
+        if unknown:
+            print(
+                f"Warning: {unknown} embedding call(s) reported no token count, so --max-cost could not count them.",
+                file=sys.stderr,
+            )
 
     reg = None
     if baseline is not None:
