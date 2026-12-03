@@ -92,9 +92,10 @@ def run_suite(
         try:
             comparator = get_comparator(example, embedder, judge_ctx)
             cmp_result = comparator.compare(actual, example.expected)
-        except BudgetExceeded as e:  # the judge call hit a run limit
+        except BudgetExceeded as e:  # the judge or embedding call hit a run limit
             stopped_reason = str(e)
-            res = _error_result(example, suite, f"Not judged: {stopped_reason}", "not_run")
+            verb = "Not judged" if example.comparator == "judge" else "Not scored"
+            res = _error_result(example, suite, f"{verb}: {stopped_reason}", "not_run")
             res.actual = actual
             results.append(res)
             continue
@@ -173,6 +174,18 @@ def run_suite(
                 embedder,
                 ret_example.threshold,
             )
+        except BudgetExceeded as e:  # the embedding call hit a run limit, so the check did not run
+            stopped_reason = stopped_reason or str(e)
+            retrieval_results.append(
+                RetrievalExampleResult(
+                    query=ret_example.query,
+                    passed=False,
+                    avg_score=0.0,
+                    chunk_scores=[],
+                    detail=f"Not run: {e}",
+                )
+            )
+            continue
         except (ProviderError, ValueError) as e:  # an embedder error or dimension mismatch fails the check
             retrieval_results.append(
                 RetrievalExampleResult(

@@ -133,7 +133,7 @@ class JudgeConfig(BaseModel):
 # fenced: only an upper snake case name ending in _API_KEY (never GITHUB_TOKEN or
 # AWS_SECRET_ACCESS_KEY), and only https, or plain http to this machine.
 API_KEY_ENV_PATTERN = r"^[A-Z][A-Z0-9_]{0,59}_API_KEY$"
-EMBEDDER_FIELDS = ("provider", "model", "base_url", "api_key_env")
+EMBEDDER_FIELDS = ("provider", "model", "base_url", "api_key_env", "price_per_1k_tokens")
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1"})
 
 
@@ -183,6 +183,8 @@ class EmbedderConfig(BaseModel):
     model: str | None = None  # default: OPENAI_EMBEDDING_MODEL
     base_url: str | None = None  # default: OPENAI_EMBEDDING_BASE_URL or https://api.openai.com/v1
     api_key_env: str = Field(default="OPENAI_API_KEY", pattern=API_KEY_ENV_PATTERN)
+    # USD per 1K input tokens, for --max-cost and the report; unset means the cost is unknown (null)
+    price_per_1k_tokens: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
     @field_validator("base_url")
     @classmethod

@@ -1,6 +1,7 @@
 """Load eval suites from YAML or JSON files."""
 
 import json
+import math
 from pathlib import Path
 
 import yaml
@@ -40,6 +41,11 @@ def _check_embedder_block(raw: dict) -> None:
         problem = base_url_problem(block["base_url"])
         if problem:
             raise ValueError(problem)
+    price = block.get("price_per_1k_tokens")
+    if price is not None and (
+        not isinstance(price, int | float) or isinstance(price, bool) or not math.isfinite(price) or price < 0
+    ):
+        raise ValueError("embedder: price_per_1k_tokens must be a number of USD, 0 or more")
 
 
 def _check_judge_block(raw: dict) -> None:

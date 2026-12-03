@@ -15,7 +15,7 @@ from llm_eval_kit.reliability import Budget
 
 @dataclass
 class CallRecord:
-    role: str  # "model" for the model under test, "judge" for the LLM judge
+    role: str  # "model" for the model under test, "judge" for the LLM judge, "embedding" for embeddings
     completion: Completion
     cost_usd: float | None
 
@@ -97,6 +97,15 @@ class ModelCaller:
             self.cache.put(key, completion)
         # RETURN: the completion and its estimated cost
         return completion, cost
+
+    def record(self, role: str, completion: Completion, cost_usd: float | None) -> None:
+        """Add a call made outside ``call`` (an embedding request) to the ledger; a live one is charged.
+
+        The caller runs ``self.budget.check()`` before a live request, as ``call`` does.
+        """
+        if not completion.cached:
+            self.budget.record(completion, cost_usd)
+        self.ledger.append(CallRecord(role, completion, cost_usd))
 
     def totals(self) -> UsageTotals:
         t = UsageTotals()
