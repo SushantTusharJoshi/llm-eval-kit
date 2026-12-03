@@ -214,11 +214,11 @@ embedder:
   `--max-run-tokens`; and `price_per_1k_tokens` times those tokens counts toward `--max-cost`. A stopped cosine case
   is `not_run` ("Not scored"), a stopped retrieval check fails with "Not run", and the CLI exits 3. Cache hits and
   failed requests are not charged. Without `price_per_1k_tokens`, or when the server sends no whole-number
-  `usage.prompt_tokens`, the cost is `null`, never a guess, and with `--max-cost` the CLI warns that embedding calls
-  cannot be counted toward it. The mock embedder makes no request and is never counted
+  `usage.prompt_tokens`, the cost is `null`, never a guess. With `--max-cost`, the CLI warns before the run when the
+  price is unset, and after the run with the number of embedding calls that reported no token count. The mock embedder makes no request and is never counted
   ([providers/embeddings.py](src/llm_eval_kit/providers/embeddings.py), [calls.py](src/llm_eval_kit/calls.py)).
 - The report lists embedding requests under `usage.by_role.embedding` (`live_calls`, `cached_calls`, `cost_usd`) and
-  includes them in the `usage` totals (input tokens; output tokens are 0).
+  includes them in the `usage` totals (input tokens; output tokens are 0) and in the live latency mean.
 - Tests use an httpx mock transport and a stub HTTP server on localhost, never a live API
   ([tests/test_embeddings.py](tests/test_embeddings.py)). Unverified against a live embeddings API.
 

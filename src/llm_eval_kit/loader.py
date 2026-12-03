@@ -42,10 +42,18 @@ def _check_embedder_block(raw: dict) -> None:
         if problem:
             raise ValueError(problem)
     price = block.get("price_per_1k_tokens")
-    if price is not None and (
-        not isinstance(price, int | float) or isinstance(price, bool) or not math.isfinite(price) or price < 0
-    ):
+    if price is not None and not _is_price(price):
         raise ValueError("embedder: price_per_1k_tokens must be a number of USD, 0 or more")
+
+
+def _is_price(value: object) -> bool:
+    """A finite number 0 or more; a whole number too large for a float is refused, not a traceback."""
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
 
 
 def _check_judge_block(raw: dict) -> None:

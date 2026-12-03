@@ -84,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     limits = parser.add_argument_group("run limits")
     limits.add_argument("--max-cost", type=float, metavar="USD", help="Stop when estimated live spend reaches this")
-    limits.add_argument("--max-calls", type=int, help="Stop after this many live model calls")
+    limits.add_argument("--max-calls", type=int, help="Stop after this many live calls (model, judge and embedding requests)")
     limits.add_argument("--max-run-tokens", type=int, help="Stop after this many live tokens (in + out)")
     limits.add_argument("--timeout", type=float, default=60.0, help="Per-request timeout in seconds (default: 60)")
     limits.add_argument("--retries", type=int, default=4, help="Retries for throttles/timeouts/5xx; a Retry-After header is honoured up to 60 s (default: 4)")
@@ -224,6 +224,17 @@ def main(argv: list[str] | None = None) -> int:
         suite, provider, embedder, caller=caller,
         judge_provider=judge_provider, guardrail=guardrail, guardrail_skip_reason=guardrail_skip,
     )
+
+    if args.max_cost is not None:
+        unknown = sum(
+            1 for r in caller.ledger
+            if r.role == "embedding" and not r.completion.cached and r.completion.input_tokens is None
+        )
+        if unknown:
+            print(
+                f"Warning: {unknown} embedding call(s) reported no token count, so --max-cost could not count them.",
+                file=sys.stderr,
+            )
 
     reg = None
     if baseline is not None:

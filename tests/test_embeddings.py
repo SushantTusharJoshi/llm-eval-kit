@@ -643,7 +643,7 @@ class TestPriceConfig:
         path.write_text(yaml.dump({"embedder": {"provider": "openai", "model": "m", "price_per_1k_tokens": 0.00002}}))
         assert load_suite(path).embedder.price_per_1k_tokens == pytest.approx(0.00002)
 
-    @pytest.mark.parametrize("value", ["sk-proj-" + FAKE_KEY, -0.01, True, [1], float("inf"), float("nan")])
+    @pytest.mark.parametrize("value", ["sk-proj-" + FAKE_KEY, -0.01, True, [1], float("inf"), float("nan"), pytest.param(10**400, id="huge-int")])
     def test_bad_price_rejected_without_echo(self, tmp_path, value):
         path = tmp_path / "s.yaml"
         path.write_text(yaml.dump({"embedder": {"provider": "openai", "price_per_1k_tokens": value}}))
@@ -690,3 +690,42 @@ class TestCLIRunLimits:
         assert cli.main(args) == 0
         assert "no embedding price" in capsys.readouterr().err
         assert json.loads(out.read_text())["usage"]["by_role"]["embedding"]["cost_usd"] is None
+
+    def test_max_cost_warns_after_run_when_embedding_tokens_unknown(self, key, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr(cli, "build_provider", lambda *a, **k: StubProvider())
+
+        class NoUsageHandler(_StubHandler):
+            def do_POST(self):  # noqa: N802 (http.server API)
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                data = _ok(body["input"])
+                del data["usage"]
+                out = json.dumps(data).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), NoUsageHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            port = server.server_port
+            embedder = {"provider": "openai", "model": "embed-small", "api_key_env": KEY_ENV,
+                        "base_url": f"http://127.0.0.1:{port}/v1", "price_per_1k_tokens": 0.5}
+            args, out = self._args(tmp_path, port, "--max-cost", "1", embedder=embedder)
+            assert cli.main(args) == 0
+            err = capsys.readouterr().err
+            assert "2 embedding call(s) reported no token count" in err
+            assert "no embedding price" not in err  # the price is set; only the token count is missing
+            assert json.loads(out.read_text())["usage"]["by_role"]["embedding"]["cost_usd"] is None
+            # without --max-cost there is no cap to warn about
+            args, _ = self._args(tmp_path, port, embedder=embedder)
+            assert cli.main(args) == 0
+            assert "reported no token count" not in capsys.readouterr().err
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_max_calls_help_mentions_embedding_requests(self):
+        action = next(a for a in cli.build_parser()._actions if "--max-calls" in a.option_strings)
+        assert "embedding" in action.help
