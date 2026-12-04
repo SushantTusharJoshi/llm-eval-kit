@@ -12,6 +12,8 @@ from llm_eval_kit.agreement import (
     label_distribution,
     load_sheet,
     main,
+    mcnemar_exact_p_value,
+    mcnemar_line,
     parse_label,
 )
 
@@ -113,3 +115,52 @@ class TestCli:
         assert main([str(sheet), "--judge-provider", "mock", "--out", str(out)]) == 0
         assert "Label distribution: human 1 pass / 1 fail, judge 0 pass / 2 fail" in capsys.readouterr().out
         assert json.loads(out.read_text())["distribution"]["judge_fail"] == 2
+
+
+class TestMcNemar:
+    @pytest.mark.parametrize(
+        ("b", "c", "p"),
+        [
+            (0, 0, 1.0),  # never disagree: no evidence of a difference
+            (2, 0, 0.5),  # 2 * (1 / 4)
+            (5, 0, 0.0625),  # 2 * (1 / 32)
+            (10, 2, 158 / 4096),  # 2 * (1 + 12 + 66) / 2**12
+            (3, 3, 1.0),  # capped at 1
+        ],
+    )
+    def test_exact_values(self, b, c, p):
+        assert mcnemar_exact_p_value(b, c) == pytest.approx(p)
+        assert mcnemar_exact_p_value(c, b) == pytest.approx(p)  # two-sided, so symmetric
+
+    def test_negative_counts_are_refused(self):
+        with pytest.raises(ValueError):
+            mcnemar_exact_p_value(-1, 2)
+
+    def test_counts_only_disagreeing_rows(self):
+        # (judge, human): one human pass the judge failed, two human fails the judge passed, two agreements
+        d = label_distribution([(False, True), (True, False), (True, False), (True, True), (False, False)])
+        assert (d.human_pass_judge_fail, d.human_fail_judge_pass) == (1, 2)
+        assert d.mcnemar_p_value == pytest.approx(1.0)
+
+    def test_shipped_labels_and_readme(self):
+        judge, human = _shipped_labels()
+        d = compute_agreement(judge, human).distribution
+        assert (d["human_pass_judge_fail"], d["human_fail_judge_pass"]) == (2, 0)
+        assert d["mcnemar_p_value"] == pytest.approx(0.5)
+        line = mcnemar_line(d)
+        assert line == (
+            "Paired test: McNemar exact p 0.500 (disagreeing rows: 2 human pass and judge fail, "
+            "0 human fail and judge pass)"
+        )
+        with open("README.md", encoding="utf-8") as f:
+            assert line in f.read()
+
+    def test_cli_prints_the_paired_test(self, tmp_path, capsys):
+        sheet = tmp_path / "s.csv"
+        sheet.write_text(
+            "id,prompt,output,reference,rubric,human_label\nr1,q,a,a,Score 1.0 if right.,1\n", encoding="utf-8"
+        )
+        out = tmp_path / "agreement.json"
+        assert main([str(sheet), "--judge-provider", "mock", "--out", str(out)]) == 0
+        assert "Paired test: McNemar exact p 1.000 (disagreeing rows: 1 human pass" in capsys.readouterr().out
+        assert json.loads(out.read_text())["distribution"]["mcnemar_p_value"] == 1.0

@@ -60,6 +60,9 @@ class LabelDistribution:
     chi-square test of homogeneity on the 2x2 table (human or judge) x (pass or fail),
     1 degree of freedom, no continuity correction. Both are None when every label on
     both sides is the same class, where the test is undefined.
+
+    ``mcnemar_p_value`` is McNemar's exact test: two-sided binomial test with
+    p = 0.5 on the disagreeing rows. It is 1.0 when the sides never disagree.
     """
 
     n: int
@@ -71,6 +74,10 @@ class LabelDistribution:
     chi_square: float | None
     p_value: float | None
     smoothing: float = KL_SMOOTHING
+    # McNemar's exact test, the paired alternative: it uses only the rows where the two sides disagree.
+    human_pass_judge_fail: int = 0
+    human_fail_judge_pass: int = 0
+    mcnemar_p_value: float = 1.0
 
 
 def chi_square_p_value_1df(statistic: float) -> float:
@@ -78,6 +85,17 @@ def chi_square_p_value_1df(statistic: float) -> float:
     if statistic < 0:
         raise ValueError("chi-square statistic must be 0 or more")
     return math.erfc(math.sqrt(statistic / 2.0))
+
+
+def mcnemar_exact_p_value(b: int, c: int) -> float:
+    """Two-sided exact McNemar p-value for b and c disagreeing rows: min(1, 2 * P(X <= min(b, c))), X ~ Bin(b + c, 0.5)."""
+    if b < 0 or c < 0:
+        raise ValueError("counts must be 0 or more")
+    n = b + c
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, k) for k in range(min(b, c) + 1)) / 2**n
+    return min(1.0, 2 * tail)
 
 
 def label_distribution(pairs: list[tuple[bool, bool]]) -> LabelDistribution:
@@ -98,6 +116,8 @@ def label_distribution(pairs: list[tuple[bool, bool]]) -> LabelDistribution:
         # each row has n labels, so every expected count is n * column total / 2n
         chi2 = sum((table[r][c] - col_totals[c] / 2) ** 2 / (col_totals[c] / 2) for r in range(2) for c in range(2))
         p_value = chi_square_p_value_1df(chi2)
+    b = sum(1 for j, h in pairs if h and not j)
+    c = sum(1 for j, h in pairs if j and not h)
     return LabelDistribution(
         n=n,
         human_pass=human_pass,
@@ -107,6 +127,9 @@ def label_distribution(pairs: list[tuple[bool, bool]]) -> LabelDistribution:
         kl_human_judge=kl,
         chi_square=chi2,
         p_value=p_value,
+        human_pass_judge_fail=b,
+        human_fail_judge_pass=c,
+        mcnemar_p_value=mcnemar_exact_p_value(b, c),
     )
 
 
@@ -116,6 +139,13 @@ def distribution_line(d: dict) -> str:
         f"Label distribution: human {d['human_pass']} pass / {d['human_fail']} fail, "
         f"judge {d['judge_pass']} pass / {d['judge_fail']} fail, "
         f"KL(human || judge) {d['kl_human_judge']:.4f} nats (add-one smoothing), chi-square {chi}"
+    )
+
+
+def mcnemar_line(d: dict) -> str:
+    return (
+        f"Paired test: McNemar exact p {d['mcnemar_p_value']:.3f} (disagreeing rows: "
+        f"{d['human_pass_judge_fail']} human pass and judge fail, {d['human_fail_judge_pass']} human fail and judge pass)"
     )
 
 
@@ -240,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
             f"Cohen's kappa {kappa}, judge errors {result.n_judge_errors}"
         )
         print(distribution_line(result.distribution))
+        print(mcnemar_line(result.distribution))
     if args.out:
         Path(args.out).write_text(json.dumps(asdict(result), indent=2) + "\n", encoding="utf-8")
     return 0

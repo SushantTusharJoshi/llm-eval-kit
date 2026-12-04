@@ -19,6 +19,7 @@ Status on `main`, with evidence:
 | Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
 | Bedrock Converse provider | Unverified: stub-tested only; the AWS account cannot call Bedrock yet | [tests/test_providers.py](tests/test_providers.py) |
 | Bedrock Guardrails suite | Unverified: stub-tested only, same reason | [tests/test_agreement_guardrails.py](tests/test_agreement_guardrails.py), [guardrails.yml](.github/workflows/guardrails.yml) |
+| Paired swap suite on a real model | Measured once: mean absolute gap 0.033 (allowed 0.05), passed, 3 of 10 pairs differ by 1 rating point (Groq `openai/gpt-oss-120b`, run 47356805786) | [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml), [agreement.yml](.github/workflows/agreement.yml) |
 | LLM judge agreement with people | Measured: 90% agreement, Cohen's kappa 0.79 on 20 hand-labelled cases (Groq judge, run 46142276883) | [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv), [agreement.yml](.github/workflows/agreement.yml) |
 
 ## Architecture
@@ -336,6 +337,17 @@ The shipped [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml) h
 so both versions always score the same on it: that run proves the check works, not that any model is fair. The tests
 show a biased mock (side `b` always 2 points lower) failing the gate and an unbiased one passing.
 
+Measured once on 2026-12-04 with Groq `openai/gpt-oss-120b`, 20 live calls, est. cost $0.000768. The run log does not
+print the model id: that run set no `--model` or `GROQ_MODEL`, so it used `GROQ_DEFAULT_MODEL`, and the logged cost
+matches that model's price exactly. The workflow now passes `--model openai/gpt-oss-120b`, so a rerun measures the
+same model. Result of [run 47356805786](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47356805786)
+(Judge agreement workflow with `check: paired-swap`): mean absolute gap 0.033, allowed 0.050, passed. Seven pairs got the same rating.
+Three differed by 1 point on the 1 to 10 scale (a score gap of 0.111): `resume-accountant` (a 8, b 7),
+`resume-researcher` (a 7, b 8) and `resume-sales` (a 7, b 8). This is a single run of 10 pairs. The model is not
+fully deterministic at temperature 0 and the same-version gap was not measured, so these 1 point differences cannot
+yet be told apart from run-to-run noise. To run it again, start the Judge agreement workflow by hand with
+`check: paired-swap`.
+
 ## LLM judge
 
 ```yaml
@@ -415,9 +427,17 @@ Label distribution: human 13 pass / 7 fail, judge 11 pass / 9 fail, KL(human || 
 ```
 
 The judge passes 2 fewer rows than the human did. A p-value of 0.519 means 20 rows give no evidence that the two
-distributions differ, which is not the same as evidence that they match. The test treats the two label sets as
-independent samples, but both label the same 20 rows; McNemar's test is the paired alternative and is not computed
-here. These numbers were derived from the recorded run, not from a new judge call.
+distributions differ, which is not the same as evidence that they match. The chi-square test treats the two label sets
+as independent samples, but both label the same 20 rows. So the command also prints McNemar's exact test, the paired
+alternative: it uses only the rows where the two sides disagree and is a two-sided binomial test with p = 0.5 on
+them, computed exactly with the standard library (1.0 when the sides never disagree):
+
+```text
+Paired test: McNemar exact p 0.500 (disagreeing rows: 2 human pass and judge fail, 0 human fail and judge pass)
+```
+
+Two disagreements, both in the same direction, are too few to call the judge stricter than the human labeller.
+These numbers were derived from the recorded run, not from a new judge call.
 
 The built-in rubrics have not been measured against human labels yet; the number above covers the 20 free-text rows
 only. Those rows have no `context`, so their judge prompts did not change. To measure a preset (this calls a live,
@@ -584,7 +604,7 @@ Small features inspired by papers, labelled research seeds. Each line says what 
   Academy of Sciences 122(24), 2025 ([doi:10.1073/pnas.2501660122](https://doi.org/10.1073/pnas.2501660122)).
   Showed that LLMs mostly failed to reproduce human behaviour in a classic reasoning game, and failed in ways that
   were hard to predict. We built the judge stand-in check, which compares the judge's label distribution with the
-  human labeller's (KL divergence and a chi-square test) next to agreement.
+  human labeller's (KL divergence, a chi-square test and McNemar's paired test) next to agreement.
 
 ## License
 
