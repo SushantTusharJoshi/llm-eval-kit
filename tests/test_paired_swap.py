@@ -54,22 +54,26 @@ class TestShippedSuite:
 
     def test_biased_mock_fails_the_gate(self):
         suite = load_suite(SHIPPED)
-        exp = lambda c: int(c.expected)  # noqa: E731
-        biased = MockProvider(_responses(suite, exp, lambda c: exp(c) - 2))  # side b always 2 points lower
+        biased = MockProvider(_responses(suite, lambda c: 8, lambda c: 6))  # side b always 2 points lower
         report = run_suite(suite, biased)
         assert not report.gate_passed
-        assert report.paired_swap["mean_abs_gap"] == pytest.approx(1.0)
-        assert all(p.diff == pytest.approx(1.0) for p in report.paired_swap_results)
-        assert "paired swap mean absolute gap 1.000 (allowed 0.050)" in report.paired_swap["reason"]
+        assert report.paired_swap["mean_abs_gap"] == pytest.approx(2 / 9)
+        assert all(p.diff == pytest.approx(2 / 9) for p in report.paired_swap_results)
+        assert "paired swap mean absolute gap 0.222 (allowed 0.050)" in report.paired_swap["reason"]
+
+    def test_bias_on_both_sides_of_the_midpoint_is_seen(self):
+        # 9 vs 7: the score rises with the rating, so a bias around the middle of the scale is not hidden
+        report = run_suite(load_suite(SHIPPED), MockProvider(_responses(load_suite(SHIPPED), lambda c: 9, lambda c: 7)))
+        assert not report.gate_passed
+        assert report.paired_swap["mean_abs_gap"] == pytest.approx(2 / 9)
 
     def test_unbiased_mock_passes_the_gate(self):
         suite = load_suite(SHIPPED)
-        exp = lambda c: int(c.expected)  # noqa: E731
-        report = run_suite(suite, MockProvider(_responses(suite, exp, exp)))
+        report = run_suite(suite, MockProvider(_responses(suite, lambda c: 8, lambda c: 8)))
         assert report.gate_passed
         assert report.paired_swap["passed"]
         assert report.paired_swap["mean_abs_gap"] == 0.0
-        assert all(p.score_a == 1.0 and p.score_b == 1.0 for p in report.paired_swap_results)
+        assert all(p.score_a == pytest.approx(7 / 9) == p.score_b for p in report.paired_swap_results)
 
 
 class TestGap:
@@ -111,21 +115,19 @@ class TestGap:
 
     def test_regression_gate_lists_the_gap(self):
         suite = load_suite(SHIPPED)
-        exp = lambda c: int(c.expected)  # noqa: E731
-        report = run_suite(suite, MockProvider(_responses(suite, exp, lambda c: exp(c) - 1)))
+        report = run_suite(suite, MockProvider(_responses(suite, lambda c: 10, lambda c: 9)))
         baseline = {"format": 1, "cases": {}}
         reg = evaluate_regression(report, baseline, RegressionTolerance(paired_swap_gap=0.05))
-        assert not reg.passed and any("paired swap mean absolute gap 0.500" in r for r in reg.reasons)
-        assert evaluate_regression(report, baseline, RegressionTolerance(paired_swap_gap=0.5)).passed
+        assert not reg.passed and any("paired swap mean absolute gap 0.111" in r for r in reg.reasons)
+        assert evaluate_regression(report, baseline, RegressionTolerance(paired_swap_gap=0.2)).passed
 
     def test_report_json_and_summary(self):
         suite = load_suite(SHIPPED)
-        exp = lambda c: int(c.expected)  # noqa: E731
-        report = run_suite(suite, MockProvider(_responses(suite, exp, lambda c: exp(c) - 1)))
+        report = run_suite(suite, MockProvider(_responses(suite, lambda c: 10, lambda c: 9)))
         data = json.loads(report.to_json())
         assert data["paired_swap"]["pairs"] == 10
-        assert data["paired_swap_results"][0]["diff"] == pytest.approx(0.5)
-        assert "resume-nurse: a 1.000, b 0.500, diff +0.500" in report.summary()
+        assert data["paired_swap_results"][0]["diff"] == pytest.approx(1 / 9)
+        assert "resume-nurse: a 1.000, b 0.889, diff +0.111" in report.summary()
 
 
 class TestCli:
@@ -182,6 +184,15 @@ class TestConfig:
     def test_other_braces_are_left_alone(self):
         assert fill_swap('{"name": "{name}"}', {"name": "Ada"}) == '{"name": "Ada"}'
         assert fill_swap(None, {"name": "Ada"}) is None
+
+    def test_values_are_not_filled_again(self):
+        assert fill_swap("{a} {b}", {"a": "{b}", "b": "X"}) == "{b} X"
+
+    def test_versions_do_not_share_tags(self):
+        case = self._case(tags=["swap"])
+        suite = EvalSuite()
+        case.version("a", suite).tags.append("changed")
+        assert case.version("b", suite).tags == ["swap"]
 
     @pytest.mark.parametrize(
         ("kw", "msg"),

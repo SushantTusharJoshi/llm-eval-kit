@@ -99,7 +99,7 @@ class RegressionTolerance(BaseModel):
 
     pass_rate_drop: float = Field(default=0.05, ge=0.0, le=1.0)
     mean_score_drop: float = Field(default=0.05, ge=0.0, le=1.0)
-    # Paired swap checks: the largest allowed mean absolute score gap between the two versions of each pair.
+    # Paired swap checks: the largest allowed mean absolute gap between the two versions' comparator scores.
     paired_swap_gap: float = Field(default=0.05, ge=0.0, le=1.0)
 
 
@@ -201,12 +201,13 @@ SWAP_KEY_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
 
 
 def fill_swap(text: str | None, values: dict[str, str]) -> str | None:
-    """Replace each ``{key}`` in ``text`` with its value. Other braces (JSON, for example) are left alone."""
+    """Replace each ``{key}`` in ``text`` with its value, in one pass, so a value is never filled again.
+
+    Braces that do not name a key (JSON, for example) are left alone.
+    """
     if text is None:
         return None
-    for key, value in values.items():
-        text = text.replace("{" + key + "}", value)
-    return text
+    return re.sub(r"\{([a-z][a-z0-9_]*)\}", lambda m: values.get(m.group(1), m.group(0)), text)
 
 
 class PairedSwapCase(BaseModel):
@@ -265,7 +266,7 @@ class PairedSwapCase(BaseModel):
             rubric=self.rubric,
             rubric_preset=self.rubric_preset,
             context=fill_swap(self.context, values),
-            tags=self.tags,
+            tags=list(self.tags),
             critical=False,
         )
 
