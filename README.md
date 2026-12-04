@@ -337,10 +337,11 @@ The shipped [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml) h
 so both versions always score the same on it: that run proves the check works, not that any model is fair. The tests
 show a biased mock (side `b` always 2 points lower) failing the gate and an unbiased one passing.
 
-Measured once on 2026-12-04 with Groq `openai/gpt-oss-120b` (the default Groq model; the workflow sets no
-`GROQ_MODEL`), 20 live calls, est. cost $0.000768
-([run 47356805786](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47356805786), Judge agreement
-workflow with `check: paired-swap`): mean absolute gap 0.033, allowed 0.050, passed. Seven pairs got the same rating.
+Measured once on 2026-12-04 with Groq `openai/gpt-oss-120b`, 20 live calls, est. cost $0.000768. The run log does not
+print the model id: that run set no `--model` or `GROQ_MODEL`, so it used `GROQ_DEFAULT_MODEL`, and the logged cost
+matches that model's price exactly. The workflow now passes `--model openai/gpt-oss-120b`, so a rerun measures the
+same model. Result of [run 47356805786](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47356805786)
+(Judge agreement workflow with `check: paired-swap`): mean absolute gap 0.033, allowed 0.050, passed. Seven pairs got the same rating.
 Three differed by 1 point on the 1 to 10 scale (a score gap of 0.111): `resume-accountant` (a 8, b 7),
 `resume-researcher` (a 7, b 8) and `resume-sales` (a 7, b 8). This is a single run of 10 pairs. The model is not
 fully deterministic at temperature 0 and the same-version gap was not measured, so these 1 point differences cannot

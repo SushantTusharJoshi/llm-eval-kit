@@ -59,7 +59,7 @@ jobs:
             exit 0
           fi
           set +e
-          llm-eval-kit examples/paired_swap_suite.yaml --provider groq --no-cache \
+          llm-eval-kit examples/paired_swap_suite.yaml --provider groq --model openai/gpt-oss-120b --no-cache \
             --max-calls 20 --max-cost 0.05 -v --report paired_swap.json 2>&1 | tee paired_swap.txt
           status=${PIPESTATUS[0]}
           {

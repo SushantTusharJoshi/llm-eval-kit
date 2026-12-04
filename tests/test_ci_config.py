@@ -41,4 +41,7 @@ def test_agreement_workflow_paired_swap_choice_is_manual_capped_and_off_by_defau
     swap = steps["Run the paired swap suite on Groq"]
     assert swap["if"] == "inputs.check == 'paired-swap'"
     assert "--max-calls 20" in swap["run"] and "--max-cost 0.05" in swap["run"] and "--no-cache" in swap["run"]
-    assert "echo $GROQ_API_KEY" not in swap["run"] and "echo \"$GROQ_API_KEY\"" not in swap["run"]
+    assert "--model openai/gpt-oss-120b" in swap["run"], "pin the model so a rerun measures the same one"
+    # The key is only ever tested for being empty; no other line of the step may touch it.
+    key_lines = [line.strip() for line in swap["run"].splitlines() if "GROQ_API_KEY" in line]
+    assert key_lines == ['if [ -z "$GROQ_API_KEY" ]; then', 'echo "::notice::GROQ_API_KEY is not set; skipping."']
