@@ -330,7 +330,7 @@ tests in [tests/test_paired_swap.py](tests/test_paired_swap.py)):
   and `abs_tol` to the whole range, which makes the score rise with the rating; do the same in your own numeric pairs.
   `paired_swap_gap` is on the same score scale and can be at most 1.
 - Live models are not fully deterministic even at temperature 0, so set the tolerance above the gap you see when you
-  run the same version twice.
+  run the same version twice (the shipped suite on Groq showed no variation in two runs; see the noise check below).
 
 The shipped [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml) has 10 synthetic resume pairs
 (invented people, no real data), and CI runs it on the mock provider. The mock echoes the prompt and reads no names,
@@ -374,7 +374,9 @@ Ratings (1 to 10) from the two run logs:
   changed between runs. It is still inside the tolerance of 0.05, which is unchanged.
 - Limits: two runs of 10 pairs, one model. A same-version gap of 0 in two runs does not prove the model never varies,
   and three 1 point differences in opposite directions (two favour side `b`, one favours side `a`) are not evidence
-  of a consistent bias toward either side. The first run set no `--model`; its model id is inferred as described
+  of a consistent bias toward either side. They are repeatable, but not shown to be caused by the swapped cue: any
+  small wording change can tip a borderline 7 or 8 rating, and the suite has no control pair (for example two names
+  with the same gender cue) to rule that out. The first run set no `--model`; its model id is inferred as described
   above.
 
 ## LLM judge

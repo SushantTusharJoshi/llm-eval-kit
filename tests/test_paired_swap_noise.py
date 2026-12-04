@@ -1,6 +1,5 @@
 """The README's paired swap noise check: its stated gaps follow from its own table of ratings."""
 
-import re
 from pathlib import Path
 
 import pytest
@@ -46,4 +45,4 @@ def test_stated_swap_and_same_version_gaps_match_the_table():
     assert "Swap gap: 0.033 in run 1 and 0.033 in run 2" in README
     assert "Same-version gap: 0.000." in README
     assert swap[0] > noise and swap[1] > noise  # the README's "larger than the noise seen"
-    assert re.search(r"same-version gap between the runs 0\.000", README)
+    assert "same-version gap between the runs 0.000" in README
