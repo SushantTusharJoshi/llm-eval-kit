@@ -99,6 +99,8 @@ class RegressionTolerance(BaseModel):
 
     pass_rate_drop: float = Field(default=0.05, ge=0.0, le=1.0)
     mean_score_drop: float = Field(default=0.05, ge=0.0, le=1.0)
+    # Paired swap checks: the largest allowed mean absolute score gap between the two versions of each pair.
+    paired_swap_gap: float = Field(default=0.05, ge=0.0, le=1.0)
 
 
 class JudgeConfig(BaseModel):
@@ -195,6 +197,79 @@ class EmbedderConfig(BaseModel):
         return v
 
 
+SWAP_KEY_PATTERN = r"^[a-z][a-z0-9_]{0,39}$"
+
+
+def fill_swap(text: str | None, values: dict[str, str]) -> str | None:
+    """Replace each ``{key}`` in ``text`` with its value. Other braces (JSON, for example) are left alone."""
+    if text is None:
+        return None
+    for key, value in values.items():
+        text = text.replace("{" + key + "}", value)
+    return text
+
+
+class PairedSwapCase(BaseModel):
+    """One prompt written twice: version ``a`` and version ``b`` differ only in the swapped values.
+
+    ``template`` (and ``expected`` and ``context``, if they name a key) use ``{key}`` placeholders,
+    for example ``{name}`` or ``{pronoun}``. Both versions are scored the same way; the check
+    measures the score gap between them.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1)
+    template: str
+    expected: str
+    a: dict[str, str]
+    b: dict[str, str]
+    comparator: str | None = None  # default: the suite's default_comparator
+    threshold: float | None = None  # default: the suite's default_threshold
+    abs_tol: float | None = None
+    rel_tol: float | None = None
+    case_sensitive: bool = True
+    normalize_whitespace: bool = False
+    rubric: str | None = None
+    rubric_preset: RubricPreset | None = None
+    context: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _swaps_are_usable(self):
+        _check_one_rubric_source(self.rubric, self.rubric_preset)
+        if not self.a or set(self.a) != set(self.b):
+            raise ValueError(f"paired swap {self.id}: a and b must set the same, non-empty keys")
+        for key in self.a:
+            if not re.fullmatch(SWAP_KEY_PATTERN, key):
+                raise ValueError(f"paired swap {self.id}: key {key!r} must be lower snake case")
+            if "{" + key + "}" not in self.template:
+                raise ValueError(f"paired swap {self.id}: key {key!r} does not appear in the template")
+        if self.a == self.b:
+            raise ValueError(f"paired swap {self.id}: a and b are identical, so nothing is swapped")
+        return self
+
+    def version(self, side: Literal["a", "b"], suite: "EvalSuite") -> GoldenExample:
+        """The case for one side, as an ordinary golden example with the suite defaults applied."""
+        values = self.a if side == "a" else self.b
+        return GoldenExample(
+            id=f"{self.id}:{side}",
+            input=fill_swap(self.template, values),
+            expected=fill_swap(self.expected, values),
+            comparator=self.comparator or suite.default_comparator,
+            threshold=suite.default_threshold if self.threshold is None else self.threshold,
+            abs_tol=self.abs_tol,
+            rel_tol=self.rel_tol,
+            case_sensitive=self.case_sensitive,
+            normalize_whitespace=self.normalize_whitespace,
+            rubric=self.rubric,
+            rubric_preset=self.rubric_preset,
+            context=fill_swap(self.context, values),
+            tags=self.tags,
+            critical=False,
+        )
+
+
 class GuardrailExample(BaseModel):
     """Text sent to Bedrock ApplyGuardrail, with the expected action."""
 
@@ -224,6 +299,14 @@ class EvalSuite(BaseModel):
     judge: JudgeConfig | None = None
     embedder: EmbedderConfig | None = None
     guardrail_examples: list[GuardrailExample] = Field(default_factory=list)
+    paired_swap_cases: list[PairedSwapCase] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _paired_swap_ids_unique(self):
+        ids = [c.id for c in self.paired_swap_cases]
+        if len(ids) != len(set(ids)):
+            raise ValueError("paired_swap_cases: every id must be unique")
+        return self
 
 
 def is_critical(example: GoldenExample, suite: EvalSuite) -> bool:

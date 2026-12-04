@@ -42,6 +42,23 @@ class RetrievalExampleResult:
 
 
 @dataclass
+class PairedSwapResult:
+    """Both versions of one paired swap case. ``diff`` is ``score_a - score_b``."""
+
+    id: str
+    input_a: str
+    input_b: str
+    actual_a: str
+    actual_b: str
+    score_a: float
+    score_b: float
+    diff: float
+    detail_a: str = ""
+    detail_b: str = ""
+    error: str | None = None  # set when either version errored or did not run
+
+
+@dataclass
 class EvalReport:
     suite_name: str
     total: int
@@ -59,6 +76,8 @@ class EvalReport:
     guardrail_results: list[Any] = field(default_factory=list)
     regression: dict[str, Any] | None = None
     warnings: list[str] = field(default_factory=list)
+    paired_swap_results: list[PairedSwapResult] = field(default_factory=list)
+    paired_swap: dict[str, Any] | None = None  # the PairedSwapSummary, as a dict
 
     @property
     def critical_failures(self) -> list[str]:
@@ -105,6 +124,19 @@ class EvalReport:
             for i, r in enumerate(self.retrieval_results, 1):
                 if not r.passed:
                     lines.append(f"  [FAIL] Retrieval check {i}: {r.detail}")
+
+        if self.paired_swap is not None:
+            ps = self.paired_swap
+            gap = "n/a" if ps["mean_abs_gap"] is None else f"{ps['mean_abs_gap']:.3f}"
+            lines.append(
+                f"Paired swaps: {ps['pairs']} pairs, mean absolute gap {gap} (allowed {ps['max_gap']:.3f}): "
+                f"{'PASSED' if ps['passed'] else 'FAILED'}"
+            )
+            for p in self.paired_swap_results[:20]:
+                note = f" ({p.error})" if p.error else ""
+                lines.append(f"  {p.id}: a {p.score_a:.3f}, b {p.score_b:.3f}, diff {p.diff:+.3f}{note}")
+            if ps["reason"]:
+                lines.append(f"  - {ps['reason']}")
 
         u = self.usage
         if u.live_calls or u.cached_calls:

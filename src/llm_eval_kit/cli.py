@@ -97,7 +97,8 @@ def _needs_embedder(suite) -> bool:
         (e.comparator if "comparator" in e.model_fields_set else suite.default_comparator) == "cosine"
         for e in suite.examples
     )
-    return cosine or bool(suite.retrieval_examples)
+    paired_cosine = any((c.comparator or suite.default_comparator) == "cosine" for c in suite.paired_swap_cases)
+    return cosine or paired_cosine or bool(suite.retrieval_examples)
 
 
 def _write_report(path: str, text: str) -> None:
@@ -160,7 +161,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: {e}", file=sys.stderr)
             return 1
 
-    needs_judge = suite.judge is not None and any(e.comparator == "judge" for e in suite.examples)
+    needs_judge = suite.judge is not None and (
+        any(e.comparator == "judge" for e in suite.examples)
+        or any((c.comparator or suite.default_comparator) == "judge" for c in suite.paired_swap_cases)
+    )
     judge_provider = None
     if needs_judge:
         j = suite.judge
@@ -243,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
                 suite.regression.pass_rate_drop if args.tolerance_pass_rate is None else args.tolerance_pass_rate
             ),
             mean_score_drop=suite.regression.mean_score_drop if args.tolerance_score is None else args.tolerance_score,
+            paired_swap_gap=suite.regression.paired_swap_gap,
         )
         reg = evaluate_regression(report, baseline, tol)
         report.regression = asdict(reg)
