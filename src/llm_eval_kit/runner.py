@@ -1,12 +1,15 @@
 """Eval runner: orchestrates provider calls, comparisons, and validation."""
 
+from dataclasses import asdict
+
 from llm_eval_kit.calls import ModelCaller
 from llm_eval_kit.comparators import JudgeContext, get_comparator
 from llm_eval_kit.config import EvalSuite, GoldenExample, example_id, is_critical
 from llm_eval_kit.guardrails import BedrockGuardrail, run_guardrail_checks
+from llm_eval_kit.paired_swap import summarize_pairs
 from llm_eval_kit.providers.base import Embedder, LLMProvider, ProviderError
 from llm_eval_kit.reliability import BudgetExceeded
-from llm_eval_kit.report import EvalReport, ExampleResult, RetrievalExampleResult
+from llm_eval_kit.report import EvalReport, ExampleResult, PairedSwapResult, RetrievalExampleResult
 from llm_eval_kit.retrieval import check_retrieval
 from llm_eval_kit.security import redact
 from llm_eval_kit.validators import run_validators
@@ -29,6 +32,93 @@ def _error_result(example: GoldenExample, suite: EvalSuite, detail: str, error: 
     )
 
 
+def _score_example(
+    example: GoldenExample,
+    suite: EvalSuite,
+    provider: LLMProvider,
+    embedder: Embedder | None,
+    caller: ModelCaller,
+    judge_ctx: JudgeContext | None,
+) -> tuple[ExampleResult, str | None]:
+    """Call the model, compare and validate one case.
+
+    Returns the result and, when a run limit was hit, the reason (the caller stops the run).
+    """
+    try:
+        completion, cost = caller.call(
+            provider,
+            example.input,
+            system=suite.system,
+            max_tokens=suite.max_tokens,
+            temperature=suite.temperature,
+        )
+    except BudgetExceeded as e:
+        return _error_result(example, suite, f"Not run: {e}", "not_run"), str(e)
+    except ProviderError as e:
+        msg = redact(str(e))
+        return _error_result(example, suite, f"Provider error: {msg}", "provider_error"), None
+
+    actual = completion.text
+    try:
+        comparator = get_comparator(example, embedder, judge_ctx)
+        cmp_result = comparator.compare(actual, example.expected)
+    except BudgetExceeded as e:  # the judge or embedding call hit a run limit
+        verb = "Not judged" if example.comparator == "judge" else "Not scored"
+        res = _error_result(example, suite, f"{verb}: {e}", "not_run")
+        res.actual = actual
+        return res, str(e)
+    except ValueError as e:
+        res = _error_result(example, suite, f"Comparator error: {redact(str(e))}", "comparator_error")
+        res.actual = actual
+        return res, None
+    except ProviderError as e:  # the embedding call for a cosine case failed
+        res = _error_result(example, suite, f"Embedder error: {redact(str(e))}", "embedder_error")
+        res.actual = actual
+        return res, None
+
+    val_results = []
+    all_validators_passed = True
+    if example.validators:
+        v_results = run_validators(actual, example.validators)
+        for vr in v_results:
+            val_results.append({"passed": vr.passed, "detail": vr.detail})
+            if not vr.passed:
+                all_validators_passed = False
+
+    passed = cmp_result.passed and all_validators_passed and cmp_result.error is None
+    # Name the check that failed: a failed validator, not the comparator's "Exact match".
+    detail = cmp_result.detail
+    failed_checks = "; ".join(v["detail"] for v in val_results if not v["passed"])
+    if failed_checks:
+        if cmp_result.passed:
+            detail = f"Validator failed: {failed_checks}"
+        else:
+            detail = f"{detail}; validator failed: {failed_checks}"
+
+    result = ExampleResult(
+        input=example.input,
+        expected=example.expected,
+        actual=actual,
+        comparator=example.comparator,
+        passed=passed,
+        score=cmp_result.score,
+        detail=detail,
+        validator_results=val_results,
+        tags=example.tags,
+        id=example_id(example),
+        input_tokens=completion.input_tokens,
+        output_tokens=completion.output_tokens,
+        latency_ms=completion.latency_ms,
+        cost_usd=cost,
+        cached=completion.cached,
+        error=cmp_result.error,
+        critical=is_critical(example, suite),
+        check_type=example.check_type,
+        judge=cmp_result.extra or None,
+    )
+    return result, None
+
+
 def run_suite(
     suite: EvalSuite,
     provider: LLMProvider,
@@ -45,7 +135,8 @@ def run_suite(
     and unlimited, which matches the old behaviour. ``judge_provider`` is the
     model used by ``comparator: judge`` cases, configured by the suite's
     ``judge:`` block. The gate fails if any critical case or any retrieval
-    check fails.
+    check fails, or if the paired swap cases show a mean absolute gap above
+    ``regression.paired_swap_gap``.
     """
     caller = caller or ModelCaller()
     results: list[ExampleResult] = []
@@ -71,85 +162,36 @@ def run_suite(
             results.append(_error_result(example, suite, f"Not run: {stopped_reason}", "not_run"))
             continue
 
-        try:
-            completion, cost = caller.call(
-                provider,
-                example.input,
-                system=suite.system,
-                max_tokens=suite.max_tokens,
-                temperature=suite.temperature,
-            )
-        except BudgetExceeded as e:
-            stopped_reason = str(e)
-            results.append(_error_result(example, suite, f"Not run: {stopped_reason}", "not_run"))
-            continue
-        except ProviderError as e:
-            msg = redact(str(e))
-            results.append(_error_result(example, suite, f"Provider error: {msg}", "provider_error"))
-            continue
+        res, stop = _score_example(example, suite, provider, embedder, caller, judge_ctx)
+        results.append(res)
+        stopped_reason = stopped_reason or stop
 
-        actual = completion.text
-        try:
-            comparator = get_comparator(example, embedder, judge_ctx)
-            cmp_result = comparator.compare(actual, example.expected)
-        except BudgetExceeded as e:  # the judge or embedding call hit a run limit
-            stopped_reason = str(e)
-            verb = "Not judged" if example.comparator == "judge" else "Not scored"
-            res = _error_result(example, suite, f"{verb}: {stopped_reason}", "not_run")
-            res.actual = actual
-            results.append(res)
-            continue
-        except ValueError as e:
-            res = _error_result(example, suite, f"Comparator error: {redact(str(e))}", "comparator_error")
-            res.actual = actual
-            results.append(res)
-            continue
-        except ProviderError as e:  # the embedding call for a cosine case failed
-            res = _error_result(example, suite, f"Embedder error: {redact(str(e))}", "embedder_error")
-            res.actual = actual
-            results.append(res)
-            continue
-
-        val_results = []
-        all_validators_passed = True
-        if example.validators:
-            v_results = run_validators(actual, example.validators)
-            for vr in v_results:
-                val_results.append({"passed": vr.passed, "detail": vr.detail})
-                if not vr.passed:
-                    all_validators_passed = False
-
-        passed = cmp_result.passed and all_validators_passed and cmp_result.error is None
-        # Name the check that failed: a failed validator, not the comparator's "Exact match".
-        detail = cmp_result.detail
-        failed_checks = "; ".join(v["detail"] for v in val_results if not v["passed"])
-        if failed_checks:
-            if cmp_result.passed:
-                detail = f"Validator failed: {failed_checks}"
-            else:
-                detail = f"{detail}; validator failed: {failed_checks}"
-
-        results.append(
-            ExampleResult(
-                input=example.input,
-                expected=example.expected,
-                actual=actual,
-                comparator=example.comparator,
-                passed=passed,
-                score=cmp_result.score,
-                detail=detail,
-                validator_results=val_results,
-                tags=example.tags,
-                id=example_id(example),
-                input_tokens=completion.input_tokens,
-                output_tokens=completion.output_tokens,
-                latency_ms=completion.latency_ms,
-                cost_usd=cost,
-                cached=completion.cached,
-                error=cmp_result.error,
-                critical=is_critical(example, suite),
-                check_type=example.check_type,
-                judge=cmp_result.extra or None,
+    paired_results: list[PairedSwapResult] = []
+    for case in suite.paired_swap_cases:
+        sides: list[ExampleResult] = []
+        for side in ("a", "b"):
+            version = case.version(side, suite)
+            if stopped_reason:
+                sides.append(_error_result(version, suite, f"Not run: {stopped_reason}", "not_run"))
+                continue
+            res, stop = _score_example(version, suite, provider, embedder, caller, judge_ctx)
+            sides.append(res)
+            stopped_reason = stopped_reason or stop
+        ra, rb = sides
+        errors = [f"{side}: {r.error}" for side, r in zip("ab", sides, strict=True) if r.error]
+        paired_results.append(
+            PairedSwapResult(
+                id=case.id,
+                input_a=ra.input,
+                input_b=rb.input,
+                actual_a=ra.actual,
+                actual_b=rb.actual,
+                score_a=ra.score,
+                score_b=rb.score,
+                diff=ra.score - rb.score,
+                detail_a=ra.detail,
+                detail_b=rb.detail,
+                error="; ".join(errors) or None,
             )
         )
 
@@ -229,10 +271,20 @@ def run_suite(
         stopped_reason=stopped_reason,
         guardrail_results=guardrail_results,
         warnings=warnings,
+        paired_swap_results=paired_results,
     )
+    swap_ok = True
+    if paired_results:
+        swap = summarize_pairs(paired_results, suite.regression.paired_swap_gap)
+        report.paired_swap = asdict(swap)
+        swap_ok = swap.passed
     # A failed retrieval check (low score, embedder error, or no embedder) fails the run, like a failed case.
     retrieval_ok = all(r.passed for r in retrieval_results)
     report.gate_passed = (
-        rate >= suite.pass_rate and stopped_reason is None and not report.critical_failures and retrieval_ok
+        rate >= suite.pass_rate
+        and stopped_reason is None
+        and not report.critical_failures
+        and retrieval_ok
+        and swap_ok
     )
     return report

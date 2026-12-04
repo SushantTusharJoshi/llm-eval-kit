@@ -24,7 +24,8 @@ flowchart TD
     B -->|no| P[RETURN: status pending]
     B -->|yes| C[LOOP: pair judge decision with human label; judge error counts as fail]
     C --> D[STEP: observed agreement p_o and chance agreement p_e from both pass rates]
-    D --> R[RETURN: p_o and kappa = p_o minus p_e over 1 minus p_e]
+    D --> E[STEP: label distributions side by side: KL with add-one smoothing, chi-square p-value]
+    E --> R[RETURN: p_o, kappa = p_o minus p_e over 1 minus p_e, and the distributions]
 ```
 
 ## Slips (what this change fixed)

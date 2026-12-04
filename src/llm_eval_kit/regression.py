@@ -8,6 +8,8 @@ Two rules:
 * Non-critical quality may drift inside a tolerance: the pass rate and the
   mean score over cases present in both runs may drop by at most the
   configured amount.
+* Paired swap cases: the mean absolute score gap between the two versions of
+  each pair may be at most ``paired_swap_gap``. This needs no baseline.
 """
 
 import json
@@ -16,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from llm_eval_kit.config import RegressionTolerance
+from llm_eval_kit.paired_swap import summarize_pairs
 from llm_eval_kit.report import EvalReport
 
 BASELINE_FORMAT = 1
@@ -111,6 +114,10 @@ def evaluate_regression(
         drop = res.mean_score_baseline - res.mean_score_current
         if drop > tolerance.mean_score_drop + eps:
             res.reasons.append(f"mean score dropped {drop:.3f} (allowed {tolerance.mean_score_drop:.3f})")
+    if report.paired_swap_results:
+        swap = summarize_pairs(report.paired_swap_results, tolerance.paired_swap_gap)
+        if not swap.passed:
+            res.reasons.append(swap.reason)
 
     # RETURN: passed only when there is no reason to fail
     res.passed = not res.reasons

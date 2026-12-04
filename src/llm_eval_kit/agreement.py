@@ -16,6 +16,7 @@ Usage::
 import argparse
 import csv
 import json
+import math
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -43,6 +44,79 @@ class AgreementResult:
     agreement: float | None = None
     cohen_kappa: float | None = None
     disagreements: list[str] = field(default_factory=list)
+    distribution: dict | None = None  # LabelDistribution as a dict, once computed
+
+
+# Add-one (Laplace) smoothing for the KL divergence, so a class one side never uses gives a finite number.
+KL_SMOOTHING = 1.0
+
+
+@dataclass
+class LabelDistribution:
+    """How often each side says pass or fail, and whether the two distributions differ.
+
+    ``kl_human_judge`` is KL(human || judge) in nats over the smoothed pass and fail
+    shares: (count + 1) / (n + 2). ``chi_square`` and ``p_value`` are Pearson's
+    chi-square test of homogeneity on the 2x2 table (human or judge) x (pass or fail),
+    1 degree of freedom, no continuity correction. Both are None when every label on
+    both sides is the same class, where the test is undefined.
+    """
+
+    n: int
+    human_pass: int
+    human_fail: int
+    judge_pass: int
+    judge_fail: int
+    kl_human_judge: float
+    chi_square: float | None
+    p_value: float | None
+    smoothing: float = KL_SMOOTHING
+
+
+def chi_square_p_value_1df(statistic: float) -> float:
+    """Upper tail of the chi-square distribution with 1 degree of freedom: erfc(sqrt(x / 2)), exact."""
+    if statistic < 0:
+        raise ValueError("chi-square statistic must be 0 or more")
+    return math.erfc(math.sqrt(statistic / 2.0))
+
+
+def label_distribution(pairs: list[tuple[bool, bool]]) -> LabelDistribution:
+    """Judge vs human label distribution from (judge, human) pairs on the same labeled rows."""
+    n = len(pairs)
+    if n == 0:
+        raise ValueError("no labeled rows")
+    judge_pass = sum(1 for j, _ in pairs if j)
+    human_pass = sum(1 for _, h in pairs if h)
+    a = KL_SMOOTHING
+    p = [(human_pass + a) / (n + 2 * a), (n - human_pass + a) / (n + 2 * a)]
+    q = [(judge_pass + a) / (n + 2 * a), (n - judge_pass + a) / (n + 2 * a)]
+    kl = sum(pi * math.log(pi / qi) for pi, qi in zip(p, q, strict=True))
+    table = [[human_pass, n - human_pass], [judge_pass, n - judge_pass]]
+    col_totals = [table[0][c] + table[1][c] for c in range(2)]
+    chi2 = p_value = None
+    if all(col_totals):
+        # each row has n labels, so every expected count is n * column total / 2n
+        chi2 = sum((table[r][c] - col_totals[c] / 2) ** 2 / (col_totals[c] / 2) for r in range(2) for c in range(2))
+        p_value = chi_square_p_value_1df(chi2)
+    return LabelDistribution(
+        n=n,
+        human_pass=human_pass,
+        human_fail=n - human_pass,
+        judge_pass=judge_pass,
+        judge_fail=n - judge_pass,
+        kl_human_judge=kl,
+        chi_square=chi2,
+        p_value=p_value,
+    )
+
+
+def distribution_line(d: dict) -> str:
+    chi = "n/a (one class only)" if d["chi_square"] is None else f"{d['chi_square']:.3f}, p {d['p_value']:.3f}"
+    return (
+        f"Label distribution: human {d['human_pass']} pass / {d['human_fail']} fail, "
+        f"judge {d['judge_pass']} pass / {d['judge_fail']} fail, "
+        f"KL(human || judge) {d['kl_human_judge']:.4f} nats (add-one smoothing), chi-square {chi}"
+    )
 
 
 def load_sheet(path: str | Path) -> list[dict[str, str]]:
@@ -94,6 +168,8 @@ def compute_agreement(judge: dict[str, bool | None], human: dict[str, bool | Non
     result.status = "computed"
     result.agreement = p_o
     result.cohen_kappa = None if p_e >= 1.0 else (p_o - p_e) / (1 - p_e)
+    # STEP: label distributions side by side (the judge as a stand-in for the human labeller)
+    result.distribution = asdict(label_distribution(pairs))
     # RETURN: the result; kappa is None when both sides gave one answer only
     return result
 
@@ -163,6 +239,7 @@ def main(argv: list[str] | None = None) -> int:
             f"Agreement: {result.agreement:.1%} on {result.n_labeled}/{result.n_rows} labeled rows, "
             f"Cohen's kappa {kappa}, judge errors {result.n_judge_errors}"
         )
+        print(distribution_line(result.distribution))
     if args.out:
         Path(args.out).write_text(json.dumps(asdict(result), indent=2) + "\n", encoding="utf-8")
     return 0
