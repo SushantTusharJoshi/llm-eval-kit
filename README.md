@@ -390,6 +390,30 @@ python -m llm_eval_kit.agreement examples/judge_agreement/labels.csv --judge-pro
 This prints percent agreement and Cohen's kappa ([agreement.py](src/llm_eval_kit/agreement.py)).
 Measured on 2026-11-28 with the Groq judge: 90.0% agreement on 20 of 20 labelled cases, Cohen's kappa 0.79, no judge errors ([run 46142276883](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46142276883)). The two disagreements are ag-19 and ag-20, both in the JSON block: the human labeller accepted a plain-text answer and `"age": "thirty"` as correct, while the judge applied the rubric's strict "JSON object with correct values" wording. Run it again by hand with the Judge agreement workflow.
 
+Judge as a stand-in for the human labeller (research seed): next to agreement, the command also compares the two label
+distributions on the same labelled rows ([agreement.py](src/llm_eval_kit/agreement.py) `label_distribution`, tests in
+[tests/test_label_distribution.py](tests/test_label_distribution.py)). It prints one more line and adds a
+`distribution` block to the JSON:
+
+- KL divergence KL(human || judge) in nats, over the pass and fail shares with add-one (Laplace) smoothing,
+  (count + 1) / (n + 2), so a class one side never uses still gives a finite number.
+- Pearson's chi-square test of homogeneity on the 2x2 table (human or judge) by (pass or fail), 1 degree of freedom,
+  no continuity correction. The p-value is computed exactly as erfc(sqrt(x / 2)) with the standard library; scipy is
+  not a dependency. With every label on both sides in one class the test is undefined and both values are null.
+- A judge error counts as a fail, as it does for agreement.
+
+On the 20 labelled rows, from the 2026-11-28 run above (the judge's labels are the human labels with ag-19 and ag-20
+flipped to fail; a test checks this gives 90.0% and kappa 0.79 again):
+
+```text
+Label distribution: human 13 pass / 7 fail, judge 11 pass / 9 fail, KL(human || judge) 0.0170 nats (add-one smoothing), chi-square 0.417, p 0.519
+```
+
+The judge passes 2 fewer rows than the human did. A p-value of 0.519 means 20 rows give no evidence that the two
+distributions differ, which is not the same as evidence that they match. The test treats the two label sets as
+independent samples, but both label the same 20 rows; McNemar's test is the paired alternative and is not computed
+here. These numbers were derived from the recorded run, not from a new judge call.
+
 The built-in rubrics have not been measured against human labels yet; the number above covers the 20 free-text rows
 only. Those rows have no `context`, so their judge prompts did not change. To measure a preset (this calls a live,
 paid judge, so it is not part of CI):
@@ -551,6 +575,11 @@ Small features inspired by papers, labelled research seeds. Each line says what 
   ([ACL Anthology](https://aclanthology.org/2025.findings-emnlp.789/)). Showed that patient gender and race change
   clinical outputs of open LLMs and traced where that information sits inside the model. We built paired swap checks,
   which measure the score gap when only a name, pronoun or gender cue changes.
+- Gao, Lee, Burtch and Fazelpour, "Take caution in using LLMs as human surrogates", Proceedings of the National
+  Academy of Sciences 122(24), 2025 ([doi:10.1073/pnas.2501660122](https://doi.org/10.1073/pnas.2501660122)).
+  Showed that LLMs mostly failed to reproduce human behaviour in a classic reasoning game, and failed in ways that
+  were hard to predict. We built the judge stand-in check, which compares the judge's label distribution with the
+  human labeller's (KL divergence and a chi-square test) next to agreement.
 
 ## License
 
