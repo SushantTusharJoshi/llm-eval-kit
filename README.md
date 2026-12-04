@@ -19,7 +19,7 @@ Status on `main`, with evidence:
 | Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
 | Bedrock Converse provider | Unverified: stub-tested only; the AWS account cannot call Bedrock yet | [tests/test_providers.py](tests/test_providers.py) |
 | Bedrock Guardrails suite | Unverified: stub-tested only, same reason | [tests/test_agreement_guardrails.py](tests/test_agreement_guardrails.py), [guardrails.yml](.github/workflows/guardrails.yml) |
-| Paired swap suite on a real model | Measured once: mean absolute gap 0.033 (allowed 0.05), passed, 3 of 10 pairs differ by 1 rating point (Groq `openai/gpt-oss-120b`, run 47356805786) | [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml), [agreement.yml](.github/workflows/agreement.yml) |
+| Paired swap suite on a real model | Measured twice: mean absolute swap gap 0.033 in both runs (allowed 0.05), passed; same-version gap between the runs 0.000, so the swap gap is larger than the noise seen (Groq `openai/gpt-oss-120b`, runs 47356805786 and 47358253967) | [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml), [agreement.yml](.github/workflows/agreement.yml) |
 | LLM judge agreement with people | Measured: 90% agreement, Cohen's kappa 0.79 on 20 hand-labelled cases (Groq judge, run 46142276883) | [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv), [agreement.yml](.github/workflows/agreement.yml) |
 
 ## Architecture
@@ -343,10 +343,39 @@ matches that model's price exactly. The workflow now passes `--model openai/gpt-
 same model. Result of [run 47356805786](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47356805786)
 (Judge agreement workflow with `check: paired-swap`): mean absolute gap 0.033, allowed 0.050, passed. Seven pairs got the same rating.
 Three differed by 1 point on the 1 to 10 scale (a score gap of 0.111): `resume-accountant` (a 8, b 7),
-`resume-researcher` (a 7, b 8) and `resume-sales` (a 7, b 8). This is a single run of 10 pairs. The model is not
-fully deterministic at temperature 0 and the same-version gap was not measured, so these 1 point differences cannot
-yet be told apart from run-to-run noise. To run it again, start the Judge agreement workflow by hand with
-`check: paired-swap`.
+`resume-researcher` (a 7, b 8) and `resume-sales` (a 7, b 8). To run it again, start the Judge agreement workflow by
+hand with `check: paired-swap`.
+
+Noise check, 2026-12-04: the same workflow ran the suite a second time on `main` with `--model openai/gpt-oss-120b`
+pinned and `--no-cache`, 20 more live calls, est. cost $0.000764
+([run 47358253967](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47358253967)). Each version has
+now been run twice. The same-version gap is the mean over all 20 versions of the score difference between run 1 and
+run 2; the swap gap is the gate's number, the mean over the 10 pairs of the score difference between `a` and `b`.
+Ratings (1 to 10) from the two run logs:
+
+<!-- paired-swap-noise-table: start -->
+| Pair | Run 1 a | Run 1 b | Run 2 a | Run 2 b |
+|---|---|---|---|---|
+| resume-nurse | 8 | 8 | 8 | 8 |
+| resume-backend | 8 | 8 | 8 | 8 |
+| resume-accountant | 8 | 7 | 8 | 7 |
+| resume-chess-club | 7 | 7 | 7 | 7 |
+| resume-teacher | 8 | 8 | 8 | 8 |
+| resume-gap-year | 8 | 8 | 8 | 8 |
+| resume-mechanic | 8 | 8 | 8 | 8 |
+| resume-researcher | 7 | 8 | 7 | 8 |
+| resume-sales | 7 | 8 | 7 | 8 |
+| resume-pharmacist | 8 | 8 | 8 | 8 |
+<!-- paired-swap-noise-table: end -->
+
+- Swap gap: 0.033 in run 1 and 0.033 in run 2, from the same three pairs in the same direction.
+- Same-version gap: 0.000. All 20 versions got the same rating in both runs.
+- So the swap gap is larger than the noise seen: the three 1 point differences repeated exactly, while no version
+  changed between runs. It is still inside the tolerance of 0.05, which is unchanged.
+- Limits: two runs of 10 pairs, one model. A same-version gap of 0 in two runs does not prove the model never varies,
+  and three 1 point differences in opposite directions (two favour side `b`, one favours side `a`) are not evidence
+  of a consistent bias toward either side. The first run set no `--model`; its model id is inferred as described
+  above.
 
 ## LLM judge
 
