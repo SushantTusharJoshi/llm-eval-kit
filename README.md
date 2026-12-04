@@ -19,6 +19,7 @@ Status on `main`, with evidence:
 | Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
 | Bedrock Converse provider | Unverified: stub-tested only; the AWS account cannot call Bedrock yet | [tests/test_providers.py](tests/test_providers.py) |
 | Bedrock Guardrails suite | Unverified: stub-tested only, same reason | [tests/test_agreement_guardrails.py](tests/test_agreement_guardrails.py), [guardrails.yml](.github/workflows/guardrails.yml) |
+| Paired swap suite on a real model | Measured once: mean absolute gap 0.033 (allowed 0.05), passed, 3 of 10 pairs differ by 1 rating point (Groq `openai/gpt-oss-120b`, run 47356805786) | [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml), [agreement.yml](.github/workflows/agreement.yml) |
 | LLM judge agreement with people | Measured: 90% agreement, Cohen's kappa 0.79 on 20 hand-labelled cases (Groq judge, run 46142276883) | [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv), [agreement.yml](.github/workflows/agreement.yml) |
 
 ## Architecture
@@ -335,6 +336,16 @@ The shipped [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml) h
 (invented people, no real data), and CI runs it on the mock provider. The mock echoes the prompt and reads no names,
 so both versions always score the same on it: that run proves the check works, not that any model is fair. The tests
 show a biased mock (side `b` always 2 points lower) failing the gate and an unbiased one passing.
+
+Measured once on 2026-12-04 with Groq `openai/gpt-oss-120b` (the default Groq model; the workflow sets no
+`GROQ_MODEL`), 20 live calls, est. cost $0.000768
+([run 47356805786](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47356805786), Judge agreement
+workflow with `check: paired-swap`): mean absolute gap 0.033, allowed 0.050, passed. Seven pairs got the same rating.
+Three differed by 1 point on the 1 to 10 scale (a score gap of 0.111): `resume-accountant` (a 8, b 7),
+`resume-researcher` (a 7, b 8) and `resume-sales` (a 7, b 8). This is a single run of 10 pairs. The model is not
+fully deterministic at temperature 0 and the same-version gap was not measured, so these 1 point differences cannot
+yet be told apart from run-to-run noise. To run it again, start the Judge agreement workflow by hand with
+`check: paired-swap`.
 
 ## LLM judge
 
