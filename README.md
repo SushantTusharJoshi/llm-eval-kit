@@ -415,9 +415,17 @@ Label distribution: human 13 pass / 7 fail, judge 11 pass / 9 fail, KL(human || 
 ```
 
 The judge passes 2 fewer rows than the human did. A p-value of 0.519 means 20 rows give no evidence that the two
-distributions differ, which is not the same as evidence that they match. The test treats the two label sets as
-independent samples, but both label the same 20 rows; McNemar's test is the paired alternative and is not computed
-here. These numbers were derived from the recorded run, not from a new judge call.
+distributions differ, which is not the same as evidence that they match. The chi-square test treats the two label sets
+as independent samples, but both label the same 20 rows. So the command also prints McNemar's exact test, the paired
+alternative: it uses only the rows where the two sides disagree and is a two-sided binomial test with p = 0.5 on
+them, computed exactly with the standard library (1.0 when the sides never disagree):
+
+```text
+Paired test: McNemar exact p 0.500 (disagreeing rows: 2 human pass and judge fail, 0 human fail and judge pass)
+```
+
+Two disagreements, both in the same direction, are too few to call the judge stricter than the human labeller.
+These numbers were derived from the recorded run, not from a new judge call.
 
 The built-in rubrics have not been measured against human labels yet; the number above covers the 20 free-text rows
 only. Those rows have no `context`, so their judge prompts did not change. To measure a preset (this calls a live,
@@ -584,7 +592,7 @@ Small features inspired by papers, labelled research seeds. Each line says what 
   Academy of Sciences 122(24), 2025 ([doi:10.1073/pnas.2501660122](https://doi.org/10.1073/pnas.2501660122)).
   Showed that LLMs mostly failed to reproduce human behaviour in a classic reasoning game, and failed in ways that
   were hard to predict. We built the judge stand-in check, which compares the judge's label distribution with the
-  human labeller's (KL divergence and a chi-square test) next to agreement.
+  human labeller's (KL divergence, a chi-square test and McNemar's paired test) next to agreement.
 
 ## License
 
