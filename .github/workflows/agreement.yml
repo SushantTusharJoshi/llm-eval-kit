@@ -1,10 +1,18 @@
 # Judge agreement with human labels (EK-F12), run by hand.
 # Scores the 20 hand-labelled cases in examples/judge_agreement/labels.csv with the live Groq judge
 # and reports percent agreement and Cohen's kappa in the job summary and as an artifact.
+# With check: paired-swap it instead runs examples/paired_swap_suite.yaml once on Groq
+# (20 model calls, capped) and reports the paired swap gap the same way.
 name: Judge agreement
 
 on:
   workflow_dispatch:
+    inputs:
+      check:
+        description: "agreement (the 20 labels) or paired-swap (examples/paired_swap_suite.yaml, 20 calls)"
+        type: choice
+        options: [agreement, paired-swap]
+        default: agreement
 
 permissions:
   contents: read
@@ -24,6 +32,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - name: Score labelled cases with the Groq judge
+        if: inputs.check != 'paired-swap'
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
@@ -40,6 +49,27 @@ jobs:
             cat agreement.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run the paired swap suite on Groq
+        if: inputs.check == 'paired-swap'
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          if [ -z "$GROQ_API_KEY" ]; then
+            echo "::notice::GROQ_API_KEY is not set; skipping."
+            exit 0
+          fi
+          set +e
+          llm-eval-kit examples/paired_swap_suite.yaml --provider groq --no-cache \
+            --max-calls 20 --max-cost 0.05 -v --report paired_swap.json 2>&1 | tee paired_swap.txt
+          status=${PIPESTATUS[0]}
+          {
+            echo "## Paired swap suite on Groq (exit code $status)"
+            echo
+            echo '```'
+            cat paired_swap.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -47,4 +77,6 @@ jobs:
           path: |
             agreement.json
             agreement.txt
+            paired_swap.json
+            paired_swap.txt
           if-no-files-found: ignore
