@@ -228,8 +228,12 @@ embedder:
   reported as live, as long as each cold request sent all of its texts (a request that took some texts from the
   cache, for example a second case with the same expected text, is not stored and adds nothing on the warm run). The server reports tokens per request, not per text, so they are stored per request under
   `<cache-dir>/embeddings/requests/`; texts that were never sent together, or a server that sent no token count,
-  add nothing (unknown, never a guess). Cached embedding requests carry no cost, as before
-  (`test_warm_run_reports_the_cold_run_tokens_as_cached`, `test_cache_hit_counts_its_tokens_in_cached_totals`).
+  add nothing (unknown, never a guess) (`test_warm_run_reports_the_cold_run_tokens_as_cached`,
+  `test_cache_hit_counts_its_tokens_in_cached_totals`).
+- With `price_per_1k_tokens` set, such a cached request also adds those tokens times the price to `cached_cost_usd`,
+  like a cached chat call, so a warm run's cached cost includes embeddings. It is never charged to `--max-cost` and
+  is not part of `usage.by_role.embedding.cost_usd` (live cost only). Without a stored token count or a price it adds
+  nothing (`test_warm_run_reports_the_cold_run_embedding_cost_as_cached`, `test_cache_hit_records_what_the_request_cost`).
 - Tests use an httpx mock transport and a stub HTTP server on localhost, never a live API
   ([tests/test_embeddings.py](tests/test_embeddings.py)). Unverified against a live embeddings API.
 

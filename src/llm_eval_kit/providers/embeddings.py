@@ -140,8 +140,9 @@ class OpenAICompatibleEmbedder(Embedder):
         if self.caller is None:
             return
         cost = None
-        # DECISION: no price in the config or no token count from the server means the cost is unknown (null)
-        if not cached and tokens is not None and self.price_per_1k_tokens is not None:
+        # DECISION: no price in the config or no token count from the server means the cost is unknown (null).
+        # A cached request's cost is reported as cached cost only; ModelCaller.record never charges a cached call.
+        if tokens is not None and self.price_per_1k_tokens is not None:
             cost = tokens * self.price_per_1k_tokens / 1000
         completion = Completion(
             text="", model=self.model, provider=self.name,
