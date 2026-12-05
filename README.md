@@ -104,7 +104,7 @@ pip install git+https://github.com/SushantTusharJoshi/llm-eval-kit.git
 pip install "llm-eval-kit[bedrock] @ git+https://github.com/SushantTusharJoshi/llm-eval-kit.git"
 ```
 
-Releases are git tags (newest: v0.1.1, which [examples/github-workflow.yml](examples/github-workflow.yml) pins). `main` reports the next version with a `.dev` suffix (now `0.1.2.dev0`), so code past a release never claims that release's number ([tests/test_version.py](tests/test_version.py)).
+Releases are git tags (newest: v0.1.1, which [examples/github-workflow.yml](examples/github-workflow.yml) pins). `main` reports the next version with a `.dev` suffix (now `0.1.2.dev0`); a test keeps it newer than the release the example workflow pins ([tests/test_version.py](tests/test_version.py)).
 
 ```bash
 llm-eval-kit --mock examples/regression_suite.yaml --baseline examples/baselines/regression_suite.json   # exits 0
@@ -228,7 +228,7 @@ embedder:
   reported as live, as long as each cold request sent all of its texts (a request that took some texts from the
   cache, for example a second case with the same expected text, is not stored and adds nothing on the warm run). The server reports tokens per request, not per text, so they are stored per request under
   `<cache-dir>/embeddings/requests/`; texts that were never sent together, or a server that sent no token count,
-  add nothing (unknown, never a guess) (`test_warm_run_reports_the_cold_run_tokens_as_cached`,
+  add nothing: unknown, never a guess (`test_warm_run_reports_the_cold_run_tokens_as_cached`,
   `test_cache_hit_counts_its_tokens_in_cached_totals`).
 - With `price_per_1k_tokens` set, such a cached request also adds those tokens times the price to `cached_cost_usd`,
   like a cached chat call, so a warm run's cached cost includes embeddings. It is never charged to `--max-cost` and

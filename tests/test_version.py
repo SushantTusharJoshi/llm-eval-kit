@@ -25,7 +25,7 @@ def test_pyproject_and_package_agree():
 
 
 def test_main_is_newer_than_the_pinned_release():
-    """main carries the next version (a .dev version until it is released), so code past the newest release never
-    reports that release's number. A PR that moves the example pin to a new release also moves main to the next
-    .dev version. A release bump (for example 0.1.2.dev0 to 0.1.2) still passes, because the pin follows the tag."""
+    """main carries the next version (a .dev version until it is released). A release bump (for example 0.1.2.dev0
+    to 0.1.2) passes, because the pin still names the previous tag. The PR that later moves the example pin to the
+    new tag must also move main to the next .dev version (for example 0.1.3.dev0), or this test fails."""
     assert Version(__version__) > Version(_pinned_release())
