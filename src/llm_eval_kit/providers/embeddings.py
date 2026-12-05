@@ -6,6 +6,7 @@ retrieval checks when a suite has an ``embedder:`` block with
 ``provider: openai``. The API key comes only from an environment variable.
 """
 
+import json
 import os
 import time
 from collections.abc import Callable
@@ -92,6 +93,15 @@ class OpenAICompatibleEmbedder(Embedder):
             prompt=text,
         )
 
+    def request_key(self, texts: list[str]) -> str:
+        """Key for one request's texts, in order: its prompt token count is cached under it."""
+        return make_cache_key(
+            provider=f"{self.name}-embeddings-request",
+            model=self.model,
+            settings={"base_url": self.base_url},
+            prompt=json.dumps(texts, ensure_ascii=False),
+        )
+
     def embed(self, texts: list[str]) -> list[list[float]]:
         """One vector per text, in order. Cache hits are reused; misses go out in one request."""
         vectors: list[list[float] | None] = [None] * len(texts)
@@ -113,8 +123,13 @@ class OpenAICompatibleEmbedder(Embedder):
                 vectors[i] = vec
                 if self.cache is not None:
                     self.cache.put(self.cache_key(texts[i]), vec)
+            if self.cache is not None and tokens is not None:
+                self.cache.put_tokens(self.request_key([texts[i] for i in missing]), tokens)
         elif texts:
-            self._record(None, cached=True)  # every vector came from the cache: no request, no charge
+            # every vector came from the cache: no request, no charge; the tokens these texts took when they were
+            # sent together go into the cached totals (unknown if they were never sent as one request)
+            tokens = self.cache.get_tokens(self.request_key(texts)) if self.cache is not None else None
+            self._record(tokens, cached=True)
         result = [v for v in vectors if v is not None]
         # DECISION: a cached vector from another dimension (or a broken server) is an error, never a truncated score
         if len({len(v) for v in result}) > 1:

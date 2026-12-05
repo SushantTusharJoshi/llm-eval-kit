@@ -221,6 +221,12 @@ embedder:
   ([providers/embeddings.py](src/llm_eval_kit/providers/embeddings.py), [calls.py](src/llm_eval_kit/calls.py)).
 - The report lists embedding requests under `usage.by_role.embedding` (`live_calls`, `cached_calls`, `cost_usd`) and
   includes them in the `usage` totals (input tokens; output tokens are 0) and in the live latency mean.
+- A comparison served wholly from the cache adds the prompt tokens its texts used when they were sent as one request
+  to `cached_input_tokens`, so a warm rerun of a suite reports the same token totals as cached that the cold run
+  reported as live. The server reports tokens per request, not per text, so they are stored per request under
+  `<cache-dir>/embeddings/requests/`; texts that were never sent together, or a server that sent no token count,
+  add nothing (unknown, never a guess). Cached embedding requests carry no cost, as before
+  (`test_warm_run_reports_the_cold_run_tokens_as_cached`, `test_cache_hit_counts_its_tokens_in_cached_totals`).
 - Tests use an httpx mock transport and a stub HTTP server on localhost, never a live API
   ([tests/test_embeddings.py](tests/test_embeddings.py)). Unverified against a live embeddings API.
 
