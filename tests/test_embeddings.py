@@ -3,6 +3,7 @@
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import httpx
 import pytest
@@ -479,6 +480,23 @@ class TestCLI:
         assert w["cached_input_tokens"] == c["live_input_tokens"]
         assert w["cached_output_tokens"] == c["live_output_tokens"]
 
+    def test_warm_run_reports_the_cold_run_embedding_cost_as_cached(self, key, tmp_path, monkeypatch, stub_server):
+        """With a priced embedder (the stub chat provider has no price), the warm run's cached cost equals the
+        cold run's live cost; it was null before because cached embedding requests carried no cost."""
+        monkeypatch.setattr(cli, "build_provider", lambda *a, **k: StubProvider())
+        suite = _cli_suite(tmp_path, stub_server.server_port)
+        data = yaml.safe_load(Path(suite).read_text())
+        data["embedder"]["price_per_1k_tokens"] = 0.5
+        Path(suite).write_text(yaml.dump(data))
+        cold, warm = tmp_path / "cold.json", tmp_path / "warm.json"
+        base = ["--provider", "groq", suite, "--cache-dir", str(tmp_path / "c")]
+        assert cli.main([*base, "--report", str(cold)]) == 0
+        assert cli.main([*base, "--report", str(warm)]) == 0
+        c, w = json.loads(cold.read_text())["usage"], json.loads(warm.read_text())["usage"]
+        assert c["live_cost_usd"] > 0
+        assert w["live_calls"] == 0 and w["live_cost_usd"] is None
+        assert w["cached_cost_usd"] == pytest.approx(c["live_cost_usd"])
+
     def test_mock_provider_keeps_mock_embedder_offline(self, key, tmp_path, stub_server, capsys):
         suite = _cli_suite(tmp_path, stub_server.server_port)
         cli.main(["--mock", suite])
@@ -631,6 +649,27 @@ class TestRunLimits:
         assert usage.live_calls == 0 and usage.live_input_tokens == 0
         assert warm.budget.calls == 0 and warm.budget.tokens == 0  # still not charged
         assert usage.by_role["embedding"] == {"live_calls": 0, "cached_calls": 1, "cost_usd": None}
+
+    def test_cache_hit_records_what_the_request_cost(self, key, tmp_path):
+        """With a price, a fully cached request reports its tokens times the price as cached cost, never charged."""
+        cache = EmbeddingCache(tmp_path)
+        cold = ModelCaller()
+        _embedder(_counting_handler([]), cache=cache, caller=cold, price_per_1k_tokens=1.0).embed(["a", "b"])
+        warm = ModelCaller(budget=Budget(RunLimits(max_cost_usd=0.000001)))  # a charge would show in the budget
+        _embedder(_counting_handler([]), cache=cache, caller=warm, price_per_1k_tokens=1.0).embed(["a", "b"])
+        usage = warm.totals()
+        assert usage.cached_cost_usd == pytest.approx(0.003) == cold.totals().live_cost_usd
+        assert warm.ledger[0].cost_usd == pytest.approx(0.003)
+        assert usage.live_cost_usd is None and warm.budget.cost_usd == 0.0 and warm.budget.calls == 0
+        assert usage.by_role["embedding"]["cost_usd"] is None  # by_role cost stays the live cost
+
+    @pytest.mark.parametrize("cold_usage, price", [(False, 1.0), (True, None)])
+    def test_cached_cost_unknown_without_tokens_or_price(self, key, tmp_path, cold_usage, price):
+        cache = EmbeddingCache(tmp_path)
+        _embedder(_counting_handler([], usage=cold_usage), cache=cache, price_per_1k_tokens=1.0).embed(["a"])
+        caller = ModelCaller()
+        _embedder(_counting_handler([]), cache=cache, caller=caller, price_per_1k_tokens=price).embed(["a"])
+        assert caller.ledger[0].cost_usd is None and caller.totals().cached_cost_usd is None
 
     def test_cached_tokens_unknown_when_the_texts_were_never_sent_together(self, key, tmp_path):
         """Tokens are known per request only; a different set of cached texts is unknown, never a guess."""
