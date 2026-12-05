@@ -185,6 +185,62 @@ class TestRunSuite:
         assert r.detail.startswith("Validator failed: (inverted) Pattern '(?i)password' matched")
         assert "Exact match" not in r.detail
 
+    def test_case_failing_only_its_validator_scores_zero(self):
+        """The comparator matched (its score is 1.0), but a failed validator fails the case: the score must say so."""
+        suite = EvalSuite(
+            examples=[GoldenExample(input="q", expected="answer", validators=[ValidatorConfig(type="length", max_length=1)])]
+        )
+        report = run_suite(suite, MockProvider(responses={"q": "answer"}))
+        r = report.results[0]
+        assert not r.passed
+        assert r.score == 0.0
+        assert r.detail.startswith("Validator failed: Length")
+        assert report.to_dict()["results"][0]["score"] == 0.0
+
+    def test_partial_comparator_score_is_zeroed_by_a_failed_validator(self):
+        """numeric within abs_tol passes with a partial score (0.5 here); the failed validator still makes it 0."""
+        suite = EvalSuite(
+            examples=[
+                GoldenExample(
+                    input="pi",
+                    expected="3.0",
+                    comparator="numeric",
+                    abs_tol=1.0,
+                    validators=[ValidatorConfig(type="length", max_length=1)],
+                )
+            ]
+        )
+        r = run_suite(suite, MockProvider(responses={"pi": "3.5"})).results[0]
+        assert not r.passed
+        assert r.score == 0.0
+
+    def test_case_failing_comparator_and_validator_scores_zero(self):
+        """cosine below its threshold keeps a nonzero similarity as its score; with a failed validator the case is 0."""
+        example = GoldenExample(input="q", expected="something else", comparator="cosine", threshold=0.999)
+        provider = MockProvider(responses={"q": "answer"})
+        alone = run_suite(EvalSuite(examples=[example]), provider, MockEmbedder()).results[0]
+        assert not alone.passed and alone.score > 0  # the comparator alone fails with a partial score
+        example.validators = [ValidatorConfig(type="length", max_length=1)]
+        r = run_suite(EvalSuite(examples=[example]), provider, MockEmbedder()).results[0]
+        assert not r.passed
+        assert r.score == 0.0
+
+    def test_passing_validators_keep_the_comparator_score(self):
+        suite = EvalSuite(
+            examples=[
+                GoldenExample(
+                    input="pi",
+                    expected="3.0",
+                    comparator="numeric",
+                    abs_tol=1.0,
+                    validators=[ValidatorConfig(type="length", max_length=10)],
+                )
+            ]
+        )
+        without = EvalSuite(examples=[GoldenExample(input="pi", expected="3.0", comparator="numeric", abs_tol=1.0)])
+        provider = MockProvider(responses={"pi": "3.5"})
+        assert run_suite(suite, provider).results[0].score == run_suite(without, provider).results[0].score
+
     def test_comparator_and_validator_failures_both_named(self):
         suite = EvalSuite(
             examples=[GoldenExample(input="q", expected="other", validators=[ValidatorConfig(type="length", max_length=1)])]

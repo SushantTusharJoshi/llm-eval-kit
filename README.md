@@ -565,6 +565,8 @@ Comparators: [comparators/](src/llm_eval_kit/comparators/). Validators: [validat
 | `length` | Character count bounds | `min_length`, `max_length`, `invert` |
 | `regex` | Pattern matching | `pattern`, `invert` |
 
+A failed validator fails the case and sets its score to 0, whatever the comparator scored, so it adds nothing to the mean score or the regression gate's score tolerance ([runner.py](src/llm_eval_kit/runner.py), `test_case_failing_only_its_validator_scores_zero`). Before Dec 4, 2026 such a case kept the comparator's score (1.0 for an exact match).
+
 Development:
 
 ```bash
