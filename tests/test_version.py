@@ -1,7 +1,9 @@
-"""The package reports one version everywhere, never older than the release the example workflow pins."""
+"""The package reports one version everywhere, and main is always newer than the release the example workflow pins."""
 
 import re
 from pathlib import Path
+
+from packaging.version import Version
 
 from llm_eval_kit import __version__
 
@@ -22,11 +24,8 @@ def test_pyproject_and_package_agree():
     assert re.findall(r'(?m)^version = "([^"]+)"$', text) == [__version__]
 
 
-def _parts(version: str) -> tuple[int, ...]:
-    return tuple(int(x) for x in re.match(r"\d+(?:\.\d+)*", version).group(0).split("."))
-
-
-def test_version_is_not_older_than_the_pinned_release():
-    """Equal to the newest tag today (v0.1.1). Not pinned to it exactly: a release bumps the version before the
-    tag exists, and the example workflow can only pin the tag's commit after that."""
-    assert _parts(__version__) >= _parts(_pinned_release())
+def test_main_is_newer_than_the_pinned_release():
+    """main carries the next version (a .dev version until it is released), so code past the newest release never
+    reports that release's number. A PR that moves the example pin to a new release also moves main to the next
+    .dev version. A release bump (for example 0.1.2.dev0 to 0.1.2) still passes, because the pin follows the tag."""
+    assert Version(__version__) > Version(_pinned_release())

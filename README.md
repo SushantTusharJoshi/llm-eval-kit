@@ -104,6 +104,8 @@ pip install git+https://github.com/SushantTusharJoshi/llm-eval-kit.git
 pip install "llm-eval-kit[bedrock] @ git+https://github.com/SushantTusharJoshi/llm-eval-kit.git"
 ```
 
+Releases are git tags (newest: v0.1.1, which [examples/github-workflow.yml](examples/github-workflow.yml) pins). `main` reports the next version with a `.dev` suffix (now `0.1.2.dev0`), so code past a release never claims that release's number ([tests/test_version.py](tests/test_version.py)).
+
 ```bash
 llm-eval-kit --mock examples/regression_suite.yaml --baseline examples/baselines/regression_suite.json   # exits 0
 llm-eval-kit --mock examples/basic_suite.yaml -v   # exits 1: the mock echoes the prompt, so "Paris" never matches
