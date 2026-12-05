@@ -101,7 +101,8 @@ def _score_example(
         actual=actual,
         comparator=example.comparator,
         passed=passed,
-        score=cmp_result.score,
+        # a failed validator fails the case outright, so it adds no score to means or the regression gate
+        score=cmp_result.score if all_validators_passed else 0.0,
         detail=detail,
         validator_results=val_results,
         tags=example.tags,

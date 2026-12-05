@@ -109,9 +109,29 @@ class EmbeddingCache:
         return [float(x) for x in vector]
 
     def put(self, key: str, vector: list[float]) -> None:
-        path = self._path(key)
+        self._write(self._path(key), {"vector": vector})
+
+    # The server reports prompt tokens per request, not per text, so they are stored per request (its texts in
+    # order) under ``<dir>/embeddings/requests/``; a later request for exactly those texts reports them as cached.
+    def _tokens_path(self, key: str) -> Path:
+        return self.directory / "requests" / key[:2] / f"{key}.json"
+
+    def get_tokens(self, key: str) -> int | None:
+        try:
+            tokens = json.loads(self._tokens_path(key).read_text(encoding="utf-8"))["prompt_tokens"]
+        except (OSError, ValueError, TypeError, KeyError):
+            return None  # missing or corrupt entry: unknown, never a guess
+        if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens < 0:
+            return None
+        return tokens
+
+    def put_tokens(self, key: str, tokens: int) -> None:
+        self._write(self._tokens_path(key), {"prompt_tokens": tokens})
+
+    @staticmethod
+    def _write(path: Path, data: dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"vector": vector}, f)
+            json.dump(data, f)
         os.replace(tmp, path)  # atomic, so a crash never leaves half a file

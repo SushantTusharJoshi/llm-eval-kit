@@ -15,8 +15,8 @@ Status on `main`, with evidence:
 
 | What | Status | Evidence |
 |---|---|---|
-| Unit tests, lint, action smoke test (mock) | Pass | [CI run 46215858748](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46215858748), [ci.yml](.github/workflows/ci.yml) |
-| Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
+| Unit tests, lint, action smoke test (mock) | Pass | [CI run 47358160402](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47358160402) on `7297498`, Dec 4, 2026, [ci.yml](.github/workflows/ci.yml) |
+| Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 47358160484](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47358160484) on `7297498`, Dec 4, 2026, [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
 | Bedrock Converse provider | Unverified: stub-tested only; the AWS account cannot call Bedrock yet | [tests/test_providers.py](tests/test_providers.py) |
 | Bedrock Guardrails suite | Unverified: stub-tested only, same reason | [tests/test_agreement_guardrails.py](tests/test_agreement_guardrails.py), [guardrails.yml](.github/workflows/guardrails.yml) |
 | Paired swap suite on a real model | Measured once: mean absolute gap 0.033 (allowed 0.05), passed, 3 of 10 pairs differ by 1 rating point (Groq `openai/gpt-oss-120b`, run 47356805786) | [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml), [agreement.yml](.github/workflows/agreement.yml) |
@@ -137,7 +137,7 @@ Code: [providers/openai_compat.py](src/llm_eval_kit/providers/openai_compat.py),
 API reported. Tests use an httpx mock transport, a fake Bedrock client and botocore's Stubber
 ([tests/test_providers.py](tests/test_providers.py)).
 
-Status: the Groq live smoke test passed on `main` ([run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118),
+Status: the Groq live smoke test passed on `main` ([run 47358160484](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47358160484),
 `groq` job in [live.yml](.github/workflows/live.yml)): one real completion with token counts, then a one-case suite
 with a priced result ([tests/live/test_live_providers.py](tests/live/test_live_providers.py)). The Bedrock provider is
 unverified: its request and response handling is tested against stubs only, and the `bedrock` live job is skipped
@@ -221,6 +221,13 @@ embedder:
   ([providers/embeddings.py](src/llm_eval_kit/providers/embeddings.py), [calls.py](src/llm_eval_kit/calls.py)).
 - The report lists embedding requests under `usage.by_role.embedding` (`live_calls`, `cached_calls`, `cost_usd`) and
   includes them in the `usage` totals (input tokens; output tokens are 0) and in the live latency mean.
+- A comparison served wholly from the cache adds the prompt tokens its texts used when they were sent as one request
+  to `cached_input_tokens`, so a warm rerun of a suite reports the same token totals as cached that the cold run
+  reported as live, as long as each cold request sent all of its texts (a request that took some texts from the
+  cache, for example a second case with the same expected text, is not stored and adds nothing on the warm run). The server reports tokens per request, not per text, so they are stored per request under
+  `<cache-dir>/embeddings/requests/`; texts that were never sent together, or a server that sent no token count,
+  add nothing (unknown, never a guess). Cached embedding requests carry no cost, as before
+  (`test_warm_run_reports_the_cold_run_tokens_as_cached`, `test_cache_hit_counts_its_tokens_in_cached_totals`).
 - Tests use an httpx mock transport and a stub HTTP server on localhost, never a live API
   ([tests/test_embeddings.py](tests/test_embeddings.py)). Unverified against a live embeddings API.
 
@@ -564,6 +571,8 @@ Comparators: [comparators/](src/llm_eval_kit/comparators/). Validators: [validat
 | `json_keys` | Required keys in JSON object | `keys`, `invert` |
 | `length` | Character count bounds | `min_length`, `max_length`, `invert` |
 | `regex` | Pattern matching | `pattern`, `invert` |
+
+A failed validator fails the case and sets its score to 0, whatever the comparator scored, so it adds nothing to the mean score or the regression gate's score tolerance ([runner.py](src/llm_eval_kit/runner.py), `test_case_failing_only_its_validator_scores_zero`). Before Dec 4, 2026 such a case kept the comparator's score (1.0 for an exact match), so a baseline saved before then can hold 1.0 for a non-critical case that failed a validator; its mean score now drops and the regression gate can fail. Save a new baseline with `--update-baseline` after upgrading.
 
 Development:
 

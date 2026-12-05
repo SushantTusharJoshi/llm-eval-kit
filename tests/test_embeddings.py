@@ -322,6 +322,16 @@ class TestCache:
         path.write_text(content)
         assert cache.get("ab" + "0" * 62) is None
 
+    @pytest.mark.parametrize("content", ["not json", "{}", '{"prompt_tokens": "3"}', '{"prompt_tokens": true}',
+                                         '{"prompt_tokens": -1}'])
+    def test_corrupt_token_entry_is_unknown(self, tmp_path, content):
+        cache = EmbeddingCache(tmp_path)
+        cache.put_tokens("cd" + "0" * 62, 3)
+        assert cache.get_tokens("cd" + "0" * 62) == 3
+        path = next(tmp_path.rglob("*.json"))
+        path.write_text(content)
+        assert cache.get_tokens("cd" + "0" * 62) is None
+
 
 class TestBuildEmbedder:
     def test_default_config_is_mock(self):
@@ -450,6 +460,24 @@ class TestCLI:
         assert len(stub_server.seen) == n
         assert cli.main([*args, "--no-cache"]) == 0
         assert len(stub_server.seen) > n
+
+    def test_warm_run_reports_the_cold_run_tokens_as_cached(self, key, tmp_path, monkeypatch, stub_server):
+        """Same suite twice with one cache dir: the cached token totals equal the cold run's live totals,
+        embedding tokens included (they were left out before)."""
+        monkeypatch.setattr(cli, "build_provider", lambda *a, **k: StubProvider())
+        suite = _cli_suite(tmp_path, stub_server.server_port)
+        cold, warm = tmp_path / "cold.json", tmp_path / "warm.json"
+        base = ["--provider", "groq", suite, "--cache-dir", str(tmp_path / "c")]
+        assert cli.main([*base, "--report", str(cold)]) == 0
+        n = len(stub_server.seen)
+        assert cli.main([*base, "--report", str(warm)]) == 0
+        assert len(stub_server.seen) == n  # nothing went out on the warm run
+        c, w = json.loads(cold.read_text())["usage"], json.loads(warm.read_text())["usage"]
+        assert c["live_input_tokens"] > 0 and c["cached_calls"] == 0
+        assert w["live_calls"] == 0
+        assert w["cached_calls"] == c["live_calls"]
+        assert w["cached_input_tokens"] == c["live_input_tokens"]
+        assert w["cached_output_tokens"] == c["live_output_tokens"]
 
     def test_mock_provider_keeps_mock_embedder_offline(self, key, tmp_path, stub_server, capsys):
         suite = _cli_suite(tmp_path, stub_server.server_port)
@@ -587,6 +615,39 @@ class TestRunLimits:
         assert emb.embed(["a"]) == [_vec("a")]
         assert len(calls) == 1 and caller.budget.calls == 0
         assert caller.totals().by_role["embedding"] == {"live_calls": 0, "cached_calls": 1, "cost_usd": None}
+
+    def test_cache_hit_counts_its_tokens_in_cached_totals(self, key, tmp_path):
+        """A fully cached request reports the prompt tokens the same texts used when they first ran."""
+        cache = EmbeddingCache(tmp_path)
+        cold = ModelCaller()
+        _embedder(_counting_handler([]), cache=cache, caller=cold).embed(["a", "b"])
+        assert cold.totals().live_input_tokens == 3
+        warm = ModelCaller()
+        calls = []
+        _embedder(_counting_handler(calls), cache=cache, caller=warm).embed(["a", "b"])
+        usage = warm.totals()
+        assert calls == []
+        assert usage.cached_calls == 1 and usage.cached_input_tokens == 3
+        assert usage.live_calls == 0 and usage.live_input_tokens == 0
+        assert warm.budget.calls == 0 and warm.budget.tokens == 0  # still not charged
+        assert usage.by_role["embedding"] == {"live_calls": 0, "cached_calls": 1, "cost_usd": None}
+
+    def test_cached_tokens_unknown_when_the_texts_were_never_sent_together(self, key, tmp_path):
+        """Tokens are known per request only; a different set of cached texts is unknown, never a guess."""
+        cache = EmbeddingCache(tmp_path)
+        first = _embedder(_counting_handler([]), cache=cache)
+        first.embed(["a"])
+        first.embed(["b"])
+        caller = ModelCaller()
+        _embedder(_counting_handler([]), cache=cache, caller=caller).embed(["a", "b"])
+        assert caller.ledger[0].completion.cached and caller.ledger[0].completion.input_tokens is None
+
+    def test_cached_tokens_unknown_when_the_server_sent_none(self, key, tmp_path):
+        cache = EmbeddingCache(tmp_path)
+        _embedder(_counting_handler([], usage=False), cache=cache).embed(["a"])
+        caller = ModelCaller()
+        _embedder(_counting_handler([]), cache=cache, caller=caller).embed(["a"])
+        assert caller.ledger[0].completion.input_tokens is None
 
     def test_failed_request_is_not_charged(self, key):
         caller = ModelCaller()
