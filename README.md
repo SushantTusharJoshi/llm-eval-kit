@@ -223,7 +223,8 @@ embedder:
   includes them in the `usage` totals (input tokens; output tokens are 0) and in the live latency mean.
 - A comparison served wholly from the cache adds the prompt tokens its texts used when they were sent as one request
   to `cached_input_tokens`, so a warm rerun of a suite reports the same token totals as cached that the cold run
-  reported as live. The server reports tokens per request, not per text, so they are stored per request under
+  reported as live, as long as each cold request sent all of its texts (a request that took some texts from the
+  cache, for example a second case with the same expected text, is not stored and adds nothing on the warm run). The server reports tokens per request, not per text, so they are stored per request under
   `<cache-dir>/embeddings/requests/`; texts that were never sent together, or a server that sent no token count,
   add nothing (unknown, never a guess). Cached embedding requests carry no cost, as before
   (`test_warm_run_reports_the_cold_run_tokens_as_cached`, `test_cache_hit_counts_its_tokens_in_cached_totals`).
@@ -571,7 +572,7 @@ Comparators: [comparators/](src/llm_eval_kit/comparators/). Validators: [validat
 | `length` | Character count bounds | `min_length`, `max_length`, `invert` |
 | `regex` | Pattern matching | `pattern`, `invert` |
 
-A failed validator fails the case and sets its score to 0, whatever the comparator scored, so it adds nothing to the mean score or the regression gate's score tolerance ([runner.py](src/llm_eval_kit/runner.py), `test_case_failing_only_its_validator_scores_zero`). Before Dec 4, 2026 such a case kept the comparator's score (1.0 for an exact match).
+A failed validator fails the case and sets its score to 0, whatever the comparator scored, so it adds nothing to the mean score or the regression gate's score tolerance ([runner.py](src/llm_eval_kit/runner.py), `test_case_failing_only_its_validator_scores_zero`). Before Dec 4, 2026 such a case kept the comparator's score (1.0 for an exact match), so a baseline saved before then can hold 1.0 for a non-critical case that failed a validator; its mean score now drops and the regression gate can fail. Save a new baseline with `--update-baseline` after upgrading.
 
 Development:
 

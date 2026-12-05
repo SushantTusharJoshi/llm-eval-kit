@@ -1,4 +1,4 @@
-"""The package reports one version everywhere, and it is the newest release the example workflow pins."""
+"""The package reports one version everywhere, never older than the release the example workflow pins."""
 
 import re
 from pathlib import Path
@@ -22,5 +22,11 @@ def test_pyproject_and_package_agree():
     assert re.findall(r'(?m)^version = "([^"]+)"$', text) == [__version__]
 
 
-def test_version_is_the_pinned_release():
-    assert __version__ == _pinned_release() == "0.1.1"
+def _parts(version: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.match(r"\d+(?:\.\d+)*", version).group(0).split("."))
+
+
+def test_version_is_not_older_than_the_pinned_release():
+    """Equal to the newest tag today (v0.1.1). Not pinned to it exactly: a release bumps the version before the
+    tag exists, and the example workflow can only pin the tag's commit after that."""
+    assert _parts(__version__) >= _parts(_pinned_release())
