@@ -15,8 +15,8 @@ Status on `main`, with evidence:
 
 | What | Status | Evidence |
 |---|---|---|
-| Unit tests, lint, action smoke test (mock) | Pass | [CI run 46215858748](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46215858748), [ci.yml](.github/workflows/ci.yml) |
-| Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118), [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
+| Unit tests, lint, action smoke test (mock) | Pass | [CI run 47358160402](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47358160402) on `7297498`, Dec 4, 2026, [ci.yml](.github/workflows/ci.yml) |
+| Groq live smoke test (real API call, token counts, cost) and drift suite | Pass | [Live run 47358160484](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47358160484) on `7297498`, Dec 4, 2026, [tests/live/test_live_providers.py](tests/live/test_live_providers.py) |
 | Bedrock Converse provider | Unverified: stub-tested only; the AWS account cannot call Bedrock yet | [tests/test_providers.py](tests/test_providers.py) |
 | Bedrock Guardrails suite | Unverified: stub-tested only, same reason | [tests/test_agreement_guardrails.py](tests/test_agreement_guardrails.py), [guardrails.yml](.github/workflows/guardrails.yml) |
 | Paired swap suite on a real model | Measured once: mean absolute gap 0.033 (allowed 0.05), passed, 3 of 10 pairs differ by 1 rating point (Groq `openai/gpt-oss-120b`, run 47356805786) | [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml), [agreement.yml](.github/workflows/agreement.yml) |
@@ -137,7 +137,7 @@ Code: [providers/openai_compat.py](src/llm_eval_kit/providers/openai_compat.py),
 API reported. Tests use an httpx mock transport, a fake Bedrock client and botocore's Stubber
 ([tests/test_providers.py](tests/test_providers.py)).
 
-Status: the Groq live smoke test passed on `main` ([run 46881049118](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/46881049118),
+Status: the Groq live smoke test passed on `main` ([run 47358160484](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47358160484),
 `groq` job in [live.yml](.github/workflows/live.yml)): one real completion with token counts, then a one-case suite
 with a priced result ([tests/live/test_live_providers.py](tests/live/test_live_providers.py)). The Bedrock provider is
 unverified: its request and response handling is tested against stubs only, and the `bedrock` live job is skipped
