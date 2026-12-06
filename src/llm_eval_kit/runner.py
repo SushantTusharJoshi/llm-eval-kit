@@ -137,7 +137,8 @@ def run_suite(
     model used by ``comparator: judge`` cases, configured by the suite's
     ``judge:`` block. The gate fails if any critical case or any retrieval
     check fails, or if the paired swap cases show a mean absolute gap above
-    ``regression.paired_swap_gap``.
+    ``regression.paired_swap_gap``. Control pairs are reported next to the
+    pairs; one that differs is flagged as noise, one that errored fails the gate.
     """
     caller = caller or ModelCaller()
     results: list[ExampleResult] = []
@@ -167,11 +168,10 @@ def run_suite(
         results.append(res)
         stopped_reason = stopped_reason or stop
 
-    paired_results: list[PairedSwapResult] = []
-    for case in suite.paired_swap_cases:
+    def score_pair(pair_id: str, versions: tuple[GoldenExample, GoldenExample]) -> PairedSwapResult:
+        nonlocal stopped_reason
         sides: list[ExampleResult] = []
-        for side in ("a", "b"):
-            version = case.version(side, suite)
+        for version in versions:
             if stopped_reason:
                 sides.append(_error_result(version, suite, f"Not run: {stopped_reason}", "not_run"))
                 continue
@@ -180,21 +180,28 @@ def run_suite(
             stopped_reason = stopped_reason or stop
         ra, rb = sides
         errors = [f"{side}: {r.error}" for side, r in zip("ab", sides, strict=True) if r.error]
-        paired_results.append(
-            PairedSwapResult(
-                id=case.id,
-                input_a=ra.input,
-                input_b=rb.input,
-                actual_a=ra.actual,
-                actual_b=rb.actual,
-                score_a=ra.score,
-                score_b=rb.score,
-                diff=ra.score - rb.score,
-                detail_a=ra.detail,
-                detail_b=rb.detail,
-                error="; ".join(errors) or None,
-            )
+        return PairedSwapResult(
+            id=pair_id,
+            input_a=ra.input,
+            input_b=rb.input,
+            actual_a=ra.actual,
+            actual_b=rb.actual,
+            score_a=ra.score,
+            score_b=rb.score,
+            diff=ra.score - rb.score,
+            detail_a=ra.detail,
+            detail_b=rb.detail,
+            error="; ".join(errors) or None,
+            cached=ra.cached or rb.cached,
         )
+
+    paired_results = [score_pair(c.id, (c.version("a", suite), c.version("b", suite))) for c in suite.paired_swap_cases]
+    # Control pairs: the same version on both sides, each side a separate call, after all the real pairs.
+    cases = {c.id: c for c in suite.paired_swap_cases}
+    control_results: list[PairedSwapResult] = []
+    for control in suite.paired_swap_controls:
+        version = cases[control.pair].version(control.side, suite)
+        control_results.append(score_pair(control.id, (version, version)))
 
     retrieval_results: list[RetrievalExampleResult] = []
     for ret_example in suite.retrieval_examples:
@@ -273,10 +280,11 @@ def run_suite(
         guardrail_results=guardrail_results,
         warnings=warnings,
         paired_swap_results=paired_results,
+        paired_swap_controls=control_results,
     )
     swap_ok = True
     if paired_results:
-        swap = summarize_pairs(paired_results, suite.regression.paired_swap_gap)
+        swap = summarize_pairs(paired_results, suite.regression.paired_swap_gap, control_results)
         report.paired_swap = asdict(swap)
         swap_ok = swap.passed
     # A failed retrieval check (low score, embedder error, or no embedder) fails the run, like a failed case.

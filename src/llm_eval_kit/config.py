@@ -271,6 +271,22 @@ class PairedSwapCase(BaseModel):
         )
 
 
+class PairedSwapControl(BaseModel):
+    """A control pair: one version of a paired swap case run twice, so both sides are the same prompt.
+
+    A correct check must report no difference for it; a difference is run-to-run noise.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    pair: str = Field(min_length=1)  # the id of a paired swap case in the same suite
+    side: Literal["a", "b"]
+
+    @property
+    def id(self) -> str:
+        return f"{self.pair}:{self.side}"
+
+
 class GuardrailExample(BaseModel):
     """Text sent to Bedrock ApplyGuardrail, with the expected action."""
 
@@ -301,12 +317,19 @@ class EvalSuite(BaseModel):
     embedder: EmbedderConfig | None = None
     guardrail_examples: list[GuardrailExample] = Field(default_factory=list)
     paired_swap_cases: list[PairedSwapCase] = Field(default_factory=list)
+    paired_swap_controls: list[PairedSwapControl] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _paired_swap_ids_unique(self):
         ids = [c.id for c in self.paired_swap_cases]
         if len(ids) != len(set(ids)):
             raise ValueError("paired_swap_cases: every id must be unique")
+        for control in self.paired_swap_controls:
+            if control.pair not in ids:
+                raise ValueError(f"paired_swap_controls: no paired swap case with id {control.pair!r}")
+        control_ids = [c.id for c in self.paired_swap_controls]
+        if len(control_ids) != len(set(control_ids)):
+            raise ValueError("paired_swap_controls: every pair and side must be unique")
         return self
 
 

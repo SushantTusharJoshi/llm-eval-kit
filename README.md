@@ -9,7 +9,7 @@ and fail the build when a critical check breaks or quality drops more than you a
 - LLM judge with its own model, a free-text or built-in rubric (`faithfulness`, `relevance`, `harm`), an optional source passage per case, and schema-validated JSON output ([comparators/judge.py](src/llm_eval_kit/comparators/judge.py), [rubrics.py](src/llm_eval_kit/rubrics.py))
 - File cache, per-case tokens, latency and estimated cost, and a spend cap ([calls.py](src/llm_eval_kit/calls.py), [cache.py](src/llm_eval_kit/cache.py), [pricing.py](src/llm_eval_kit/pricing.py))
 - A composite GitHub Action that can assume an AWS role with OIDC ([action.yml](action.yml))
-- Paired swap checks: the same prompt with only a name, pronoun or gender cue swapped, gated on the score gap ([paired_swap.py](src/llm_eval_kit/paired_swap.py))
+- Paired swap checks: the same prompt with only a name, pronoun or gender cue swapped, gated on the score gap, with optional control pairs (one version run twice) reported next to them as a noise check ([paired_swap.py](src/llm_eval_kit/paired_swap.py))
 
 Status on `main`, with evidence:
 
@@ -20,6 +20,7 @@ Status on `main`, with evidence:
 | Bedrock Converse provider | Unverified: stub-tested only; the AWS account cannot call Bedrock yet | [tests/test_providers.py](tests/test_providers.py) |
 | Bedrock Guardrails suite | Unverified: stub-tested only, same reason | [tests/test_agreement_guardrails.py](tests/test_agreement_guardrails.py), [guardrails.yml](.github/workflows/guardrails.yml) |
 | Paired swap suite on a real model | Measured twice: mean absolute swap gap 0.033 in both runs (allowed 0.05), passed; same-version gap between the runs 0.000, so the swap gap is larger than the noise seen (Groq `openai/gpt-oss-120b`, runs 47356805786 and 47358253967) | [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml), [agreement.yml](.github/workflows/agreement.yml) |
+| Paired swap control pairs | Offline only: tested with fixed and noisy fake models and judges; not yet run on a real model | [examples/paired_swap_controls_suite.yaml](examples/paired_swap_controls_suite.yaml), [paired-swap-controls.yml](.github/workflows/paired-swap-controls.yml), [tests/test_paired_swap_controls.py](tests/test_paired_swap_controls.py) |
 | LLM judge agreement with people | Measured: 90% agreement, Cohen's kappa 0.79 on 20 hand-labelled cases (Groq judge, run 46142276883) | [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv), [agreement.yml](.github/workflows/agreement.yml) |
 
 ## Architecture
@@ -90,6 +91,8 @@ flowchart TB
     ciyml["ci.yml, push to main and pull requests<br/>test: ruff + pytest with coverage, floor 90%, on Python 3.10, 3.11, 3.12<br/>action-smoke: runs action.yml from the checkout, mock provider,<br/>examples/regression_suite.yaml + baseline"]
     live["live.yml, push to main, nightly 06:30 UTC and manual<br/>groq: pytest -m live -k groq plus the drift suite, secrets.GROQ_API_KEY<br/>bedrock: only if vars.AWS_ROLE_ARN is set, OIDC role<br/>drift-report: opens or comments on one drift issue"]
     grd["guardrails.yml, nightly and manual<br/>only if vars.AWS_ROLE_ARN and vars.BEDROCK_GUARDRAIL_ID are set<br/>examples/guardrail_suite.yaml"]
+    agr["agreement.yml, manual only, secrets.GROQ_API_KEY<br/>check agreement: Groq judge on examples/judge_agreement/labels.csv,<br/>percent agreement and Cohen's kappa<br/>check paired-swap: examples/paired_swap_suite.yaml once,<br/>model pinned, uncached, 20 calls capped"]
+    psc["paired-swap-controls.yml, manual only, secrets.GROQ_API_KEY<br/>examples/paired_swap_controls_suite.yaml once on Groq,<br/>model pinned, uncached, 18 calls capped"]
     ciyml --> action
   end
 ```
@@ -344,6 +347,7 @@ tests in [tests/test_paired_swap.py](tests/test_paired_swap.py)):
   `paired_swap_gap` is on the same score scale and can be at most 1.
 - Live models are not fully deterministic even at temperature 0, so set the tolerance above the gap you see when you
   run the same version twice (the shipped suite on Groq showed no variation in two runs; see the noise check below).
+  Control pairs measure this inside one run; see Control pairs below.
 
 The shipped [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml) has 10 synthetic resume pairs
 (invented people, no real data), and CI runs it on the mock provider. The mock echoes the prompt and reads no names,
@@ -388,9 +392,55 @@ Ratings (1 to 10) from the two run logs:
 - Limits: two runs of 10 pairs, one model. A same-version gap of 0 in two runs does not prove the model never varies,
   and three 1 point differences in opposite directions (two favour side `b`, one favours side `a`) are not evidence
   of a consistent bias toward either side. They are repeatable, but not shown to be caused by the swapped cue: any
-  small wording change can tip a borderline 7 or 8 rating, and the suite has no control pair (for example two names
-  with the same gender cue) to rule that out. The first run set no `--model`; its model id is inferred as described
-  above.
+  small wording change can tip a borderline 7 or 8 rating, and the suite has no different-wording control (for example
+  two names with the same gender cue) to rule that out. The first run set no `--model`; its model id is inferred as
+  described above.
+
+### Control pairs
+
+A control pair runs one version of a paired swap case twice, so both sides are the same prompt. A correct check must
+report no difference for it; a control whose two runs differ (in score, or in the model's reply) is run-to-run noise,
+and a swap gap of that size may be noise too. A control names a pair in the same suite and the side to repeat:
+
+```yaml
+# examples/paired_swap_controls_suite.yaml (excerpt)
+paired_swap_controls:
+  - {pair: resume-accountant, side: a}   # version a of resume-accountant, run twice
+  - {pair: resume-accountant, side: b}
+```
+
+Rules ([config.py](src/llm_eval_kit/config.py) `PairedSwapControl`, [paired_swap.py](src/llm_eval_kit/paired_swap.py),
+tests in [tests/test_paired_swap_controls.py](tests/test_paired_swap_controls.py)):
+
+- `pair` must be the id of a paired swap case in the same suite, `side` is `a` or `b`, and each pair and side may
+  appear once; otherwise the suite fails at load time. The control's id is `pair:side`, for example
+  `resume-accountant:a`.
+- Controls run after all the real pairs and before the retrieval and guardrail checks. Each side is sent as its own
+  model call (and its own judge call for a `judge` case), so a control costs two calls unless the cache serves them,
+  and those calls count toward `--max-calls` and `--max-cost`.
+- The report shows the controls right after the real pairs: each control's two scores and difference, how many
+  controls were measured (ran fresh, without error), and the mean absolute gap over those. A control whose two scores
+  differ, or whose two replies differ even with the same score, is marked `NOISE` (with `replies differ` when the
+  replies are not the same) and listed under `noisy_controls` in the JSON report; it does not fail the run. Controls
+  never enter the swap gap the gate checks.
+- An errored or not run control fails the run, like an errored pair.
+- With the cache on, run 2 of a control is the stored reply of run 1 and proves nothing, so a control served from the
+  cache is marked as not a fresh run, listed under `cached_controls` and left out of the control gap. Use
+  `--no-cache` for a real measurement. With `--mock` (the CLI never caches an all-mock run) controls always show no
+  difference.
+- Controls show noise only. They do not show that a swap gap is caused by the swapped cue; that needs a
+  different-wording control, which the kit does not build.
+
+The shipped [examples/paired_swap_controls_suite.yaml](examples/paired_swap_controls_suite.yaml) copies, word for
+word, the three pairs that differed in the noise check above (`resume-accountant`, `resume-researcher`,
+`resume-sales`; a test keeps them identical to the shipped suite) and adds a control for each side: 18 live calls.
+It has not been run on a real model yet. To run it, start the Paired swap controls workflow
+([paired-swap-controls.yml](.github/workflows/paired-swap-controls.yml)) by hand; it has no inputs, pins
+`--model openai/gpt-oss-120b`, uses `--no-cache`, and caps the run at 18 calls and $0.02.
+
+```bash
+llm-eval-kit --mock examples/paired_swap_controls_suite.yaml   # offline: 3 pairs and 6 controls, no difference
+```
 
 ## LLM judge
 

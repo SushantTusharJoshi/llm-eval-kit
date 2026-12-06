@@ -56,6 +56,7 @@ class PairedSwapResult:
     detail_a: str = ""
     detail_b: str = ""
     error: str | None = None  # set when either version errored or did not run
+    cached: bool = False  # either version's reply came from the cache, not a fresh call
 
 
 @dataclass
@@ -77,6 +78,7 @@ class EvalReport:
     regression: dict[str, Any] | None = None
     warnings: list[str] = field(default_factory=list)
     paired_swap_results: list[PairedSwapResult] = field(default_factory=list)
+    paired_swap_controls: list[PairedSwapResult] = field(default_factory=list)  # one version run twice
     paired_swap: dict[str, Any] | None = None  # the PairedSwapSummary, as a dict
 
     @property
@@ -93,6 +95,31 @@ class EvalReport:
 
     def to_json(self, indent: int = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
+
+    def _control_lines(self, ps: dict[str, Any]) -> list[str]:
+        """Control pairs next to the real pairs: one version run twice, so any difference is noise."""
+        gap = "n/a" if ps["control_mean_abs_gap"] is None else f"{ps['control_mean_abs_gap']:.3f}"
+        if ps["noisy_controls"]:
+            status = f"NOISE in {len(ps['noisy_controls'])}"
+        elif ps["control_mean_abs_gap"] is None:
+            status = "not measured"
+        else:
+            status = "no noise seen"
+        lines = [
+            f"Control pairs (one version run twice): {ps['controls']} controls, {ps['measured_controls']} measured, "
+            f"mean absolute gap {gap}: {status}"
+        ]
+        for c in self.paired_swap_controls[:20]:
+            if c.error:
+                note = f" ({c.error})"
+            elif c.cached:
+                note = " (served from the cache, not a fresh run)"
+            elif c.id not in ps["noisy_controls"]:
+                note = ""
+            else:
+                note = " NOISE" if c.actual_a == c.actual_b else " NOISE (replies differ)"
+            lines.append(f"  {c.id}: run 1 {c.score_a:.3f}, run 2 {c.score_b:.3f}, diff {c.diff:+.3f}{note}")
+        return lines
 
     def summary(self) -> str:
         status = "PASSED" if self.gate_passed else "FAILED"
@@ -135,8 +162,15 @@ class EvalReport:
             for p in self.paired_swap_results[:20]:
                 note = f" ({p.error})" if p.error else ""
                 lines.append(f"  {p.id}: a {p.score_a:.3f}, b {p.score_b:.3f}, diff {p.diff:+.3f}{note}")
+            if self.paired_swap_controls:
+                lines.extend(self._control_lines(ps))
             if ps["reason"]:
                 lines.append(f"  - {ps['reason']}")
+            if ps.get("noisy_controls"):
+                lines.append(
+                    f"  - noise: {len(ps['noisy_controls'])} control pair(s) differ although both runs are the same "
+                    f"prompt: {', '.join(ps['noisy_controls'])}; a swap gap this size may be noise"
+                )
 
         u = self.usage
         if u.live_calls or u.cached_calls:

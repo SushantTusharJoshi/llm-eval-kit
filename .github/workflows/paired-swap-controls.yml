@@ -1,0 +1,56 @@
+# Paired swap control pairs on Groq, run by hand only.
+# Runs examples/paired_swap_controls_suite.yaml once: the three pairs that differed in the README's noise check,
+# plus one control pair per side (one version run twice). 18 model calls, capped, uncached, model pinned.
+# The job summary and the artifact show the control result next to the real pairs.
+name: Paired swap controls
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paired-swap-controls
+  cancel-in-progress: false
+
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Run the paired swap control suite on Groq
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          if [ -z "$GROQ_API_KEY" ]; then
+            echo "::notice::GROQ_API_KEY is not set; skipping."
+            exit 0
+          fi
+          set +e
+          llm-eval-kit examples/paired_swap_controls_suite.yaml --provider groq --model openai/gpt-oss-120b --no-cache \
+            --max-calls 18 --max-cost 0.02 -v --report paired_swap_controls.json 2>&1 | tee paired_swap_controls.txt
+          status=${PIPESTATUS[0]}
+          {
+            echo "## Paired swap control suite on Groq (exit code $status)"
+            echo
+            echo '```'
+            cat paired_swap_controls.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: paired-swap-controls
+          path: |
+            paired_swap_controls.json
+            paired_swap_controls.txt
+          if-no-files-found: ignore

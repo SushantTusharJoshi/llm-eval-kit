@@ -9,7 +9,8 @@ Two rules:
   mean score over cases present in both runs may drop by at most the
   configured amount.
 * Paired swap cases: the mean absolute score gap between the two versions of
-  each pair may be at most ``paired_swap_gap``. This needs no baseline.
+  each pair may be at most ``paired_swap_gap``, and no pair or control pair may
+  have errored. This needs no baseline.
 """
 
 import json
@@ -115,7 +116,7 @@ def evaluate_regression(
         if drop > tolerance.mean_score_drop + eps:
             res.reasons.append(f"mean score dropped {drop:.3f} (allowed {tolerance.mean_score_drop:.3f})")
     if report.paired_swap_results:
-        swap = summarize_pairs(report.paired_swap_results, tolerance.paired_swap_gap)
+        swap = summarize_pairs(report.paired_swap_results, tolerance.paired_swap_gap, report.paired_swap_controls)
         if not swap.passed:
             res.reasons.append(swap.reason)
 
