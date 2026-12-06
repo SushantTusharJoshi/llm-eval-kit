@@ -20,7 +20,7 @@ Status on `main`, with evidence:
 | Bedrock Converse provider | Unverified: stub-tested only; the AWS account cannot call Bedrock yet | [tests/test_providers.py](tests/test_providers.py) |
 | Bedrock Guardrails suite | Unverified: stub-tested only, same reason | [tests/test_agreement_guardrails.py](tests/test_agreement_guardrails.py), [guardrails.yml](.github/workflows/guardrails.yml) |
 | Paired swap suite on a real model | Measured twice: mean absolute swap gap 0.033 in both runs (allowed 0.05), passed; same-version gap between the runs 0.000, so the swap gap is larger than the noise seen (Groq `openai/gpt-oss-120b`, runs 47356805786 and 47358253967) | [examples/paired_swap_suite.yaml](examples/paired_swap_suite.yaml), [agreement.yml](.github/workflows/agreement.yml) |
-| Paired swap control pairs | Offline only: tested with fixed and noisy fake models and judges; not yet run on a real model | [examples/paired_swap_controls_suite.yaml](examples/paired_swap_controls_suite.yaml), [paired-swap-controls.yml](.github/workflows/paired-swap-controls.yml), [tests/test_paired_swap_controls.py](tests/test_paired_swap_controls.py) |
+| Paired swap control pairs | Live once on Groq ([run 47660349616](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47660349616), main 39594b5): 6 controls measured, control gap 0.000, no noise seen; also tested offline with fixed and noisy fake models and judges | [examples/paired_swap_controls_suite.yaml](examples/paired_swap_controls_suite.yaml), [paired-swap-controls.yml](.github/workflows/paired-swap-controls.yml), [tests/test_paired_swap_controls.py](tests/test_paired_swap_controls.py) |
 | LLM judge agreement with people | Measured: 90% agreement, Cohen's kappa 0.79 on 20 hand-labelled cases (Groq judge, run 46142276883) | [examples/judge_agreement/labels.csv](examples/judge_agreement/labels.csv), [agreement.yml](.github/workflows/agreement.yml) |
 
 ## Architecture
@@ -434,7 +434,28 @@ tests in [tests/test_paired_swap_controls.py](tests/test_paired_swap_controls.py
 The shipped [examples/paired_swap_controls_suite.yaml](examples/paired_swap_controls_suite.yaml) copies, word for
 word, the three pairs that differed in the noise check above (`resume-accountant`, `resume-researcher`,
 `resume-sales`; a test keeps them identical to the shipped suite) and adds a control for each side: 18 live calls.
-It has not been run on a real model yet. To run it, start the Paired swap controls workflow
+First live run, 2026-12-06 ([run 47660349616](https://github.com/SushantTusharJoshi/llm-eval-kit/actions/runs/47660349616),
+main 39594b5, 18 live calls, est. cost $0.000639):
+
+| | run 1 | run 2 or side b | difference |
+|---|---|---|---|
+| control `resume-accountant:a` | 0.778 | 0.778 | 0.000 |
+| control `resume-accountant:b` | 0.667 | 0.667 | 0.000 |
+| control `resume-researcher:a` | 0.667 | 0.667 | 0.000 |
+| control `resume-researcher:b` | 0.667 | 0.667 | 0.000 |
+| control `resume-sales:a` | 0.667 | 0.667 | 0.000 |
+| control `resume-sales:b` | 0.778 | 0.778 | 0.000 |
+| pair `resume-accountant` (a against b) | 0.778 | 0.667 | +0.111 |
+| pair `resume-researcher` (a against b) | 0.667 | 0.667 | 0.000 |
+| pair `resume-sales` (a against b) | 0.667 | 0.778 | -0.111 |
+
+All 6 controls were measured and none differed (control gap 0.000), so in this run the model gave each version the
+same rating both times. Two of the three pairs differed by one rating step; `resume-researcher` did not differ this
+time. The run is marked FAILED because this suite holds only the three pairs that differed in the noise check, so
+their mean absolute gap (0.074) is above the 0.050 tolerance; the controls themselves do not fail a run. As above,
+controls rule out run-to-run noise for these versions; they do not show that the swapped cue caused the gap.
+
+To run it again, start the Paired swap controls workflow
 ([paired-swap-controls.yml](.github/workflows/paired-swap-controls.yml)) by hand; it has no inputs, pins
 `--model openai/gpt-oss-120b`, uses `--no-cache`, and caps the run at 18 calls and $0.02.
 
