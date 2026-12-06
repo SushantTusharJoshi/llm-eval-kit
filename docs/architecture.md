@@ -66,7 +66,7 @@ flowchart TB
     ciyml["ci.yml, push to main and pull requests<br/>test: ruff + pytest with coverage, floor 90%, on Python 3.10, 3.11, 3.12<br/>action-smoke: runs action.yml from the checkout, mock provider,<br/>examples/regression_suite.yaml + baseline"]
     live["live.yml, push to main, nightly 06:30 UTC and manual<br/>groq: pytest -m live -k groq plus the drift suite, secrets.GROQ_API_KEY<br/>bedrock: only if vars.AWS_ROLE_ARN is set, OIDC role<br/>drift-report: opens or comments on one drift issue"]
     grd["guardrails.yml, nightly and manual<br/>only if vars.AWS_ROLE_ARN and vars.BEDROCK_GUARDRAIL_ID are set<br/>examples/guardrail_suite.yaml"]
-    agr["agreement.yml, manual only, secrets.GROQ_API_KEY<br/>check agreement: Groq judge on examples/judge_agreement/labels.csv,<br/>percent agreement and Cohen's kappa<br/>check paired-swap: examples/paired_swap_suite.yaml once, 20 calls capped"]
+    agr["agreement.yml, manual only, secrets.GROQ_API_KEY<br/>check agreement: Groq judge on examples/judge_agreement/labels.csv,<br/>percent agreement and Cohen's kappa<br/>check paired-swap: examples/paired_swap_suite.yaml once,<br/>model pinned, uncached, 20 calls capped"]
     psc["paired-swap-controls.yml, manual only, secrets.GROQ_API_KEY<br/>examples/paired_swap_controls_suite.yaml once on Groq,<br/>model pinned, uncached, 18 calls capped"]
     ciyml --> action
   end
